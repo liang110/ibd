@@ -1,9 +1,9 @@
-﻿Sensitivity,Comparison,AUROC,AP / Brier,Notes
-Feature contract,100 prevalence 0.10,0.6799 (max Δ 0.0291),AP 0.7581; Brier 0.2595,Source-processing specification
-Feature contract,126 prevalence 0.05,0.6626 (max Δ 0.0811),AP 0.7479; Brier 0.2708,Source-processing specification
-Feature contract,126 prevalence 0.10,0.6763 (max Δ 0.0000),AP 0.7558; Brier 0.2627,Source-processing specification
-Feature contract,126 prevalence 0.20,0.6770 (max Δ 0.0865),AP 0.7554; Brier 0.2557,Source-processing specification
-Feature contract,50 prevalence 0.10,0.6805 (max Δ 0.1095),AP 0.7501; Brier 0.2623,Source-processing specification
+Sensitivity,Comparison,AUROC,AP / Brier,Notes
+Feature contract,feature cap 100; minimum prevalence 0.10,0.6799 (max Δ 0.0291),AP 0.7581; Brier 0.2595,Source-processing specification
+Feature contract,feature cap 126; minimum prevalence 0.05,0.6626 (max Δ 0.0811),AP 0.7479; Brier 0.2708,Source-processing specification
+Feature contract,feature cap 126; minimum prevalence 0.10,0.6763 (max Δ 0.0000),AP 0.7558; Brier 0.2627,Source-processing specification
+Feature contract,feature cap 126; minimum prevalence 0.20,0.6770 (max Δ 0.0865),AP 0.7554; Brier 0.2557,Source-processing specification
+Feature contract,feature cap 50; minimum prevalence 0.10,0.6805 (max Δ 0.1095),AP 0.7501; Brier 0.2623,Source-processing specification
 Retained mass,None,0.6727,AP 0.7527; Brier 0.2531,Median records 385; valid draws 500
 Retained mass,≥0.25,0.6728,AP 0.7529; Brier 0.2531,Median records 385; valid draws 500
 Retained mass,≥0.50,0.6690,AP 0.7536; Brier 0.2536,Median records 368; valid draws 500

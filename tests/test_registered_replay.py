@@ -132,3 +132,51 @@ def test_validation_entry_accepts_current_public_schema(tmp_path):
     ], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "validation_replay" / "orthogonal_cell_summary.csv").exists()
+
+
+
+def test_single_specimen_and_single_run_invariants():
+    replay = load_replay_module()
+    # One retained specimen per participant makes the specimen and participant
+    # scoring objects identical, including the participant-weighted specimen object.
+    probability = np.array([[0.9, 0.1]], dtype=float)
+    labels = np.array([1, 0], dtype=int)
+    groups = [np.array([0]), np.array([1])]
+    weights = np.array([[1.0, 1.0], [1.0, 1.0]])
+    result = replay.four_scores(probability, labels, labels, groups, weights, weights)
+    np.testing.assert_allclose(result["A"], result["B"])
+    np.testing.assert_allclose(result["A"], result["C"])
+    np.testing.assert_allclose(result["A"], result["D"])
+    np.testing.assert_allclose(result["A"], result["E"])
+
+    # With one source run, averaging across runs cannot change either target unit.
+    probability = np.array([[0.95, 0.70, 0.15]], dtype=float)
+    labels = np.array([1, 1, 0], dtype=int)
+    groups = [np.array([0, 1]), np.array([2])]
+    weights = np.array([[1.0, 1.0, 1.0], [1.0, 0.0, 1.0]])
+    result = replay.four_scores(probability, labels, np.array([1, 0], dtype=int), groups, weights,
+                                np.array([[1.0, 1.0], [1.0, 1.0]]))
+    np.testing.assert_allclose(result["A"], result["B"])
+    np.testing.assert_allclose(result["C"], result["D"])
+
+
+def test_registered_replay_is_invariant_to_prediction_and_draw_row_order(replay_inputs, tmp_path):
+    baseline = run_replay(replay_inputs)
+    assert baseline.returncode == 0, baseline.stderr
+    shuffled = tmp_path / "shuffled"
+    shuffled.mkdir()
+    predictions = pd.read_csv(replay_inputs / "predictions.csv")
+    weights = pd.read_csv(replay_inputs / "weights.csv")
+    predictions.sample(frac=1, random_state=17).to_csv(shuffled / "predictions.csv", index=False)
+    weights.sample(frac=1, random_state=23).to_csv(shuffled / "weights.csv", index=False)
+    replayed = run_replay(shuffled)
+    assert replayed.returncode == 0, replayed.stderr
+    for name in (
+        "orthogonal_cell_draws.csv",
+        "orthogonal_cell_summary.csv",
+        "orthogonal_paired_deltas.csv",
+        "orthogonal_rankings.csv",
+    ):
+        left = pd.read_csv(replay_inputs / "out" / name).sort_values(list(pd.read_csv(replay_inputs / "out" / name).columns)).reset_index(drop=True)
+        right = pd.read_csv(shuffled / "out" / name).sort_values(list(pd.read_csv(shuffled / "out" / name).columns)).reset_index(drop=True)
+        pd.testing.assert_frame_equal(left, right, check_exact=True)
