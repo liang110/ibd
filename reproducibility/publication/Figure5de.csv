@@ -1,0 +1,11 @@
+panel,scope,direction,model,metric,component,point,unit,total_pairs,subset_pairs,subset_fraction,dominance_count
+d,full,HMP2_to_NielsenHB_2014,logistic_l2,roc_auc,RS·DK,0.02889,contribution,,,,
+d,full,HMP2_to_NielsenHB_2014,logistic_l2,roc_auc,RS·ES,0.0062,contribution,,,,
+d,full,HMP2_to_NielsenHB_2014,logistic_l2,roc_auc,Other,-0.00047,contribution,,,,
+d,full,HMP2_to_NielsenHB_2014,logistic_l2,roc_auc,Total,0.03462,contribution,,,,
+e,full,NielsenHB_2014,all_models,roc_auc,RS pair count,,pairs,19352,14784,0.764,
+e,Spain,NielsenHB_2014,all_models,roc_auc,RS pair count,,pairs,4838,3102,0.641,
+e,full,NielsenHB_2014,all_models,roc_auc,largest_abs_total_contribution,,combinations,,,,12/12
+e,full,NielsenHB_2014,all_models,roc_auc,largest_abs_mean_signed_change_per_pair,,combinations,,,,7/12
+e,Spain,NielsenHB_2014,all_models,roc_auc,largest_abs_total_contribution,,combinations,,,,10/12
+e,Spain,NielsenHB_2014,all_models,roc_auc,largest_abs_mean_signed_change_per_pair,,combinations,,,,2/12

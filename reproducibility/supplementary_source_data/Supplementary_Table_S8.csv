@@ -1,5 +1,8 @@
-﻿Object,AUROC,AP,Brier
+Object,AUROC,AP,Brier
 A,0.736230,0.872359,0.198338
 B,0.739940,0.873762,0.197002
 C,0.732376,0.884047,0.185797
 D,0.736611,0.883836,0.184924
+"C, earliest retained",0.7030,—,Native SIAMCAT; 105 HMP2 participants
+"C, all retained",0.7324,—,Native SIAMCAT; 385 specimens
+"C, all−earliest","+0.0294 [−0.0130, +0.0720]",—,500 paired draws

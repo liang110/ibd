@@ -1,4 +1,4 @@
-﻿Audit,Target or source,Rule or pair group,Counts,Result
+Audit,Target or source,Rule or pair group,Counts or contribution,Result
 Eligibility,P→H,Earliest,105 specimens / 105 people,A 0.6346; B 0.7308; C 0.6346; D 0.7308
 Eligibility,P→H,Up to two,204 specimens / 105 people,A 0.6212; B 0.7214; C 0.6374; D 0.7386
 Eligibility,P→H,All,385 specimens / 105 people,A 0.6352; B 0.7288; C 0.6535; D 0.7498
