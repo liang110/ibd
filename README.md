@@ -14,11 +14,11 @@ Run from the repository root:
 
 The interface returns four primary reporting objects, A–D. E is an equal-participant-weighted specimen object used to decompose the A→E→C contrast. It is emitted for this audit and is not a fifth primary claim. The example writes scores and paired contrasts, while the validation fixtures reject malformed mappings, conflicting labels and other incompatible requests.
 
-The registered prediction replay uses the same prediction and participant-multiplicity fields:
+The declaration-aware reader example validates the scoring declaration before scoring. The registered prediction replay is a separate result-level path for a validated prediction table and participant-multiplicity table:
 
     python scripts/replay_registered.py --predictions reproducibility/examples/custom_panel/predictions.csv --weights reproducibility/examples/custom_panel/weights.csv --output-dir reader_replay
 
-The replay writes cell summaries, cell-level draws, paired contrasts and rankings. This fixture requires no restricted cohort files.
+The replay writes cell summaries, cell-level draws, paired contrasts and rankings. Its ranking file orders models by bootstrap-mean metric for each cell; the manuscript model-ranking audit uses complete-target AUROC. This fixture requires no restricted cohort files.
 
 ## Inputs and outputs
 

@@ -12,11 +12,11 @@ Run from the repository root:
 
 The custom example uses four participants, seven ordered specimens and two prediction runs. It writes the primary A–D scores, the diagnostic E score and paired contrasts, compares them with declared expected outputs and checks them with an independent grouped calculation. The validation fixtures test incomplete mappings, conflicting participant labels and other fail-closed conditions.
 
-The same fixture can be replayed from its prediction and participant-multiplicity files:
+The declaration-aware reader example validates the scoring declaration before scoring. The same fixture can also be replayed through a separate result-level path using its prediction and participant-multiplicity files:
 
     python scripts/replay_registered.py --predictions reproducibility/examples/custom_panel/predictions.csv --weights reproducibility/examples/custom_panel/weights.csv --output-dir reader_replay
 
-The replay writes cell summaries, cell-level draws, paired contrasts and rankings. Each paired-contrast row keeps the complete-target difference separate from the bootstrap-draw mean and interval.
+The replay writes cell summaries, cell-level draws, paired contrasts and rankings. Its ranking file orders models by bootstrap-mean metric for each cell; the manuscript model-ranking audit uses complete-target AUROC. Each paired-contrast row keeps the complete-target difference separate from the bootstrap-draw mean and interval.
 
 ## Reproduction workflow
 
