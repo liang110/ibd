@@ -12,6 +12,7 @@
 #   days_since_enrollment (numeric >= 0)
 #
 # Fail-closed defaults:
+# - Preserves character ID columns (including leading zeros) when reading target_metadata.csv
 # - Rejects missing/NA/duplicate sample_id values in either pred_matrix(sc_obj) or target_metadata.csv
 # - Rejects unmatched sample_id values between pred_matrix and metadata unless --allow-subset is passed
 # - Rejects non-binary outcome_ibd or conflicting labels within the same participant_id (Rule 2)
@@ -29,8 +30,16 @@ suppressPackageStartupMessages({
   library(SIAMCAT)
 })
 
-sc_obj    <- readRDS(pos_args[1])
-meta      <- read.csv(pos_args[2], stringsAsFactors = FALSE, check.names = FALSE)
+sc_obj <- readRDS(pos_args[1])
+
+# Read header first so ID columns keep exact character representation (preserving leading zeros)
+meta_hdr <- names(read.csv(pos_args[2], nrows = 1, check.names = FALSE))
+col_cls <- rep(NA_character_, length(meta_hdr))
+names(col_cls) <- meta_hdr
+for (id_col in intersect(c("sample_id", "participant_id", "bootstrap_cluster"), meta_hdr)) {
+  col_cls[id_col] <- "character"
+}
+meta      <- read.csv(pos_args[2], stringsAsFactors = FALSE, check.names = FALSE, colClasses = col_cls)
 direction <- pos_args[3]
 model_id  <- pos_args[4]
 out_preds <- pos_args[5]
@@ -92,7 +101,7 @@ meta <- meta[match(common_ids, meta$sample_id), , drop = FALSE]
 
 # Rule 2: binary outcome_ibd constant within participant_id
 y_num <- suppressWarnings(as.numeric(meta$outcome_ibd))
-if (any(is.na(y_num)) || !all(y_num %in% c(0, 1))) {
+if (any(!is.finite(y_num)) || !all(y_num %in% c(0, 1))) {
   stop("Invalid or non-binary outcome_ibd values detected in target_metadata.csv (Rule 2)")
 }
 meta$outcome_ibd <- as.integer(y_num)
@@ -139,13 +148,13 @@ pred_rows <- do.call(rbind, lapply(seq_len(n_runs), function(r) {
   )
 }))
 
-write.csv(pred_rows, file = out_preds, row.names = FALSE, quote = FALSE)
+write.csv(pred_rows, file = out_preds, row.names = FALSE)
 
 # Build companion specimen-order table (including participant_id for cross-table verification)
 target_name <- sub("^.*_to_", "", direction)
 order_cols <- intersect(c("sample_id", "participant_id", "retained_order", "days_since_enrollment"), colnames(meta))
 order_df <- data.frame(target = target_name, meta[, order_cols, drop = FALSE], stringsAsFactors = FALSE)
-write.csv(order_df, file = out_order, row.names = FALSE, quote = FALSE)
+write.csv(order_df, file = out_order, row.names = FALSE)
 
 message(sprintf(
   "Exported %d rows (%d specimens x %d runs) to %s and order table to %s [upstream_run_semantics=preaveraged_repeated_cv]",

@@ -27,11 +27,26 @@ generate-cluster-weights = "generate_cluster_weights:main"
 
 [tool.setuptools]
 py-modules = ["score_declaration_v1_1", "generate_cluster_weights"]
+packages = [
+  "ibd_microbiome_framework",
+  "ibd_microbiome_framework.data",
+  "ibd_microbiome_framework.evaluation",
+  "ibd_microbiome_framework.harmonization",
+  "ibd_microbiome_framework.models",
+  "ibd_microbiome_framework.preprocessing",
+  "scoring_protocol_schema",
+]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools.package-dir]
+"" = "."
+ibd_microbiome_framework = "src/ibd_microbiome_framework"
+scoring_protocol_schema = "src/scoring_protocol_schema"
+
+[tool.setuptools.package-data]
+scoring_protocol_schema = ["*.json"]
 
 [tool.pytest.ini_options]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = "-ra"
 

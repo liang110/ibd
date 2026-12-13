@@ -1,6 +1,9 @@
 {
   "schema_version": "1.1",
   "direction": "DemoSrc_to_DemoTarget",
+  "eligibility": "all_retained",
+  "calendar_window_days": null,
+  "resampling_scheme": "unstratified_multinomial",
   "n_participants": 6,
   "n_positive_participants": 3,
   "n_negative_participants": 3,

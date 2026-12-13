@@ -137,7 +137,8 @@
           "ap_minus_prevalence",
           "ap_skill_normalized",
           "ap_std_05",
-          "brier"
+          "brier",
+          "brier_skill_score"
         ]
       }
     },
@@ -234,19 +235,40 @@
   "allOf": [
     {
       "if": {"properties": {"eligibility": {"const": "all_retained"}}},
-      "then": {"properties": {"assessment_time": {"const": "after_collection_of_all_retained_specimens"}}}
+      "then": {
+        "properties": {"assessment_time": {"const": "after_collection_of_all_retained_specimens"}},
+        "not": {"required": ["calendar_window_days"]}
+      }
     },
     {
       "if": {"properties": {"eligibility": {"const": "earliest_retained"}}},
-      "then": {"properties": {"assessment_time": {"const": "at_first_retained_collection"}}}
+      "then": {
+        "properties": {
+          "assessment_time": {"const": "at_first_retained_collection"},
+          "order_key": {"const": "retained_order"}
+        },
+        "not": {"required": ["calendar_window_days"]}
+      }
     },
     {
       "if": {"properties": {"eligibility": {"const": "first_two_retained"}}},
-      "then": {"properties": {"assessment_time": {"const": "after_up_to_two_retained_collections"}}}
+      "then": {
+        "properties": {
+          "assessment_time": {"const": "after_up_to_two_retained_collections"},
+          "order_key": {"const": "retained_order"}
+        },
+        "not": {"required": ["calendar_window_days"]}
+      }
     },
     {
       "if": {"properties": {"eligibility": {"const": "first_three_retained"}}},
-      "then": {"properties": {"assessment_time": {"const": "after_up_to_three_retained_collections"}}}
+      "then": {
+        "properties": {
+          "assessment_time": {"const": "after_up_to_three_retained_collections"},
+          "order_key": {"const": "retained_order"}
+        },
+        "not": {"required": ["calendar_window_days"]}
+      }
     },
     {
       "if": {"properties": {"eligibility": {"const": "within_days_k"}}},

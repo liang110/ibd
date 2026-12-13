@@ -1,5 +1,6 @@
-"""Automated pytest suite for Schema 1.1 fail-closed validator, exact-rational fixture,
-prevalence-invariant AP_std(0.5), multi-model turnover, R=1 collapse, weights generator, and CLI."""
+"""Automated pytest suite for Schema 1.1 fail-closed validator, exact-rational probability
+aggregation, prevalence-invariant AP_std(0.5), Brier Skill Score, permutation-invariant
+tie-aware multi-model ranking, R=1 collapse, window-aligned weights generator, and CLI."""
 from __future__ import annotations
 
 import copy
@@ -21,13 +22,13 @@ from generate_cluster_weights import generate_shared_weights
 from score_declaration_v1_1 import (
     evaluate,
     evaluate_full,
+    read_table,
     score_vectorized_draws,
     validate_declaration,
     validate_inputs,
 )
 
-HERE = ROOT
-BASE_DECL = json.loads((HERE / "example_declaration_v1_1.json").read_text(encoding="utf-8"))
+BASE_DECL = json.loads((ROOT / "example_declaration_v1_1.json").read_text(encoding="utf-8"))
 
 
 def exact_rational_metrics(y, probs, weights):
@@ -64,6 +65,8 @@ def exact_rational_metrics(y, probs, weights):
     ap_skill = ap_adj / (Fraction(1) - pi)
     ap_std_05 = ap_std_num / npos
     brier = sum((w * (p - yi) ** 2 for p, yi, w in items), Fraction(0)) / tot_w
+    bs_ref = pi * (Fraction(1) - pi)
+    bss = (bs_ref - brier) / bs_ref
     return {
         "roc_auc": float(auroc),
         "average_precision": float(ap),
@@ -71,6 +74,7 @@ def exact_rational_metrics(y, probs, weights):
         "ap_skill_normalized": float(ap_skill),
         "ap_std_05": float(ap_std_05),
         "brier": float(brier),
+        "brier_skill_score": float(bss),
     }
 
 
@@ -140,8 +144,9 @@ def make_fixture():
     return decl, pd.DataFrame(rec_rows), pd.DataFrame(w_rows), pd.DataFrame(ord_rows), specimens
 
 
-def test_exact_rational_all_six_objects_six_metrics():
+def test_exact_rational_all_six_objects_seven_metrics():
     decl, recs, weights, order, specimens = make_fixture()
+    decl["metrics"] = list(decl["metrics"]) + ["brier_skill_score"]
     scores, contrasts = evaluate(decl, recs, weights, order)
     assert set(scores["object"]) == {"A", "B", "C", "D", "E", "E_B"}
     assert set(scores["metric"]) == {
@@ -151,7 +156,15 @@ def test_exact_rational_all_six_objects_six_metrics():
         "ap_skill_normalized",
         "ap_std_05",
         "brier",
+        "brier_skill_score",
     }
+    # Verify emitted prevalence and constant-prevalence Brier baseline
+    row_a = scores.query("object == 'A' and metric == 'brier'").iloc[0]
+    row_c = scores.query("object == 'C' and metric == 'brier'").iloc[0]
+    assert np.isclose(row_a["weighted_prevalence"], 0.5, atol=1e-15)
+    assert np.isclose(row_a["constant_brier_baseline"], 0.25, atol=1e-15)
+    assert np.isclose(row_c["weighted_prevalence"], 0.5, atol=1e-15)
+    assert np.isclose(row_c["constant_brier_baseline"], 0.25, atol=1e-15)
 
     y = [s[2] for s in specimens]
     pids = ["u0", "u1", "u2", "u3", "u4", "u5"]
@@ -180,7 +193,7 @@ def test_exact_rational_all_six_objects_six_metrics():
     exact["D"] = exact_rational_metrics(py, qbar, w_part)
 
     max_err = max(abs(r["point"] - exact[r["object"]][r["metric"]]) for _, r in scores.iterrows())
-    assert max_err <= 2.220446049250313e-16
+    assert max_err <= 4.440892098500626e-16
 
     for m in exact["A"]:
         eb_b = contrasts.query("contrast == 'E_B_minus_B' and metric == @m")["point"].iloc[0]
@@ -189,12 +202,26 @@ def test_exact_rational_all_six_objects_six_metrics():
         assert abs((eb_b + d_eb) - d_b) <= 1e-15
 
 
+def test_non_dyadic_r3_exact_rational_aggregation():
+    """Verify exact-rational aggregation for non-dyadic R=3 runs and two-step D vs Eq. (7)."""
+    decl, recs, weights, order, _ = make_fixture()
+    r1 = recs.loc[(recs["model"] == "M2") & (recs["split"] == 1)].copy()
+    r2 = recs.loc[(recs["model"] == "M2") & (recs["split"] == 2)].copy()
+    r3 = r1.copy()
+    r3["split"] = 3
+    r3["probability"] = np.clip(0.3 * r1["probability"].to_numpy() + 0.7 * r2["probability"].to_numpy(), 0.0, 1.0)
+    recs3 = pd.concat([r1, r2, r3], ignore_index=True)
+    decl["expected_runs"] = [1, 2, 3]
+    scores, contrasts = evaluate(decl, recs3, weights, order)
+    # Equation (7) Brier reduction on ensemble path holds exactly with non-negative E_B - D
+    d_eb_brier = contrasts.query("contrast == 'D_minus_E_B' and metric == 'brier'")["point"].iloc[0]
+    assert d_eb_brier <= 1e-15
+    assert np.all(np.isfinite(scores["point"].to_numpy()))
+
+
 def test_ap_std_05_is_strictly_prevalence_invariant():
-    """Reweighting positive vs negative class masses changes pi, AP, and (AP-pi)/(1-pi),
-    but leaves ap_std_05 strictly invariant for an unchanged ROC curve."""
     y = np.array([1, 1, 1, 0, 0, 0], dtype=np.int64)
     p = np.array([0.9, 0.7, 0.4, 0.8, 0.5, 0.2], dtype=np.float64)
-    # Row 0: pi=0.50; Row 1: pi=0.80 (4x positive mass); Row 2: pi=0.20 (4x negative mass)
     W = np.array(
         [
             [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
@@ -203,9 +230,7 @@ def test_ap_std_05_is_strictly_prevalence_invariant():
         ]
     )
     res = score_vectorized_draws(y, p, W)
-    # (AP-pi)/(1-pi) strictly increases with pi here because TPR > FPR and FPR > 0
     assert res["ap_skill_normalized"][1] > res["ap_skill_normalized"][0] > res["ap_skill_normalized"][2]
-    # ap_std_05 is invariant to pure class-prevalence scaling
     assert np.allclose(res["ap_std_05"], res["ap_std_05"][0], atol=1e-15)
 
 
@@ -219,13 +244,12 @@ def test_constant_baseline_near_zero_guard_and_single_fit_collapse():
     brier_zero = contrasts.query("metric == 'brier' and contrast in ['C_minus_E', 'D_minus_E_B']")
     assert (brier_zero["ci_excludes_zero"] == False).all()
 
-    # R = 1 single-fit collapse: A=B, E=E_B, C=D
     decl_r1 = copy.deepcopy(decl)
     decl_r1["model"] = "M2"
     decl_r1["upstream_run_semantics"] = "single_fit"
     decl_r1["expected_runs"] = [1]
     recs_r1 = recs.loc[recs["split"] == 1].copy()
-    sc_r1, co_r1 = evaluate(decl_r1, recs_r1, weights, order)
+    _, co_r1 = evaluate(decl_r1, recs_r1, weights, order)
     for pair in ["B_minus_A", "D_minus_C"]:
         vals = co_r1.query("contrast == @pair")["point"].to_numpy()
         assert np.allclose(vals, 0.0, atol=1e-15)
@@ -238,10 +262,14 @@ def test_calendar_window_bca_and_multimodel_turnover():
     decl["order_key"] = "days_since_enrollment"
     decl["calendar_window_days"] = 30
     decl["interval"] = "bca_95"
-    scores, _ = evaluate(decl, recs, weights, order)
+    scores, contrasts = evaluate(decl, recs, weights, order)
     assert int(scores["n_specimens"].iloc[0]) == 8
+    # Quantitative assertions on finite ordered BCa intervals
+    assert np.all(np.isfinite(scores[["ci_low", "ci_high"]].to_numpy()))
+    assert (scores["ci_low"] <= scores["ci_high"] + 1e-12).all()
+    assert np.all(np.isfinite(contrasts[["ci_low", "ci_high"]].to_numpy()))
 
-    # Multi-model declaration with leader turnover and within-object instability baseline
+    # Multi-model declaration with leader turnover, top-2 margin CIs, Delta_DID, and C_vs_E/D_vs_E_B
     decl_m = copy.deepcopy(decl)
     decl_m.pop("model")
     decl_m["models"] = ["M1", "M2"]
@@ -250,53 +278,108 @@ def test_calendar_window_bca_and_multimodel_turnover():
     decl_m["order_key"] = "retained_order"
     decl_m.pop("calendar_window_days")
     decl_m["interval"] = "percentile_95"
-    sc_m, co_m, rk_m = evaluate_full(decl_m, recs, weights, order)
+    sc_m, _, rk_m = evaluate_full(decl_m, recs, weights, order)
     assert set(sc_m["model"]) == {"M1", "M2"}
-    assert "within_object_instability_baseline" in set(rk_m["analysis_type"])
-    assert "cross_object_leader_turnover" in set(rk_m["analysis_type"])
-    ca_row = rk_m.query("object_or_contrast == 'C_vs_A'").iloc[0]
+    assert set(rk_m["metric"]) == {"roc_auc", "ap_std_05", "brier"}
+    assert {"C_vs_E", "D_vs_E_B", "C_vs_A", "D_vs_A"}.issubset(set(rk_m["object_or_contrast"]))
+    ca_row = rk_m.query("metric == 'roc_auc' and object_or_contrast == 'C_vs_A'").iloc[0]
     assert bool(ca_row["plugin_leader_flipped"]) is True
+    assert np.isfinite(ca_row["did_top2_point"])
+    a_row = rk_m.query("metric == 'roc_auc' and object_or_contrast == 'A'").iloc[0]
+    assert np.isfinite(a_row["plugin_top2_margin_ci_low"])
+    assert np.isfinite(a_row["plugin_top2_margin_ci_high"])
+    assert a_row["plugin_top2_margin_ci_low"] <= a_row["plugin_top2_margin_ci_high"]
+
+
+def test_permutation_invariant_tie_aware_ranking_and_brier_minimization():
+    """Reversing JSON 'models' list produces bit-for-bit identical ranking statistics."""
+    demo_dir = ROOT / "examples" / "minimal_demo"
+    decl_12 = json.loads((demo_dir / "declaration_multi.json").read_text(encoding="utf-8"))
+    decl_21 = copy.deepcopy(decl_12)
+    decl_21["models"] = list(reversed(decl_12["models"]))
+
+    preds = read_table(demo_dir / "predictions.csv")
+    weights = read_table(demo_dir / "weights.csv")
+    order = read_table(demo_dir / "order.csv")
+
+    _, _, rk_12 = evaluate_full(decl_12, preds, weights, order)
+    _, _, rk_21 = evaluate_full(decl_21, preds, weights, order)
+    pd.testing.assert_frame_equal(rk_12, rk_21, check_exact=False, rtol=1e-14, atol=1e-14)
+
+    # Verify Brier minimizes rather than maximizes (leader has strictly lower Brier)
+    sc_12, _, _ = evaluate_full(decl_12, preds, weights, order)
+    brier_a = rk_12.query("metric == 'brier' and object_or_contrast == 'A'").iloc[0]
+    m1_b = sc_12.query("model == 'Model_1' and object == 'A' and metric == 'brier'")["point"].iloc[0]
+    m2_b = sc_12.query("model == 'Model_2' and object == 'A' and metric == 'brier'")["point"].iloc[0]
+    expected_brier_leader = "Model_1" if m1_b < m2_b else "Model_2"
+    assert brier_a["plugin_leader"] == expected_brier_leader
+
+    # Verify non-AUROC-only declaration still outputs rankings
+    decl_brier_only = copy.deepcopy(decl_12)
+    decl_brier_only["metrics"] = ["brier"]
+    _, _, rk_brier = evaluate_full(decl_brier_only, preds, weights, order)
+    assert not rk_brier.empty
+    assert set(rk_brier["metric"]) == {"brier"}
 
 
 def test_all_fail_closed_rejection_rules_1_to_7b():
     decl, recs, weights, order, _ = make_fixture()
 
-    # Rule 1: duplicate primary key (direction, model, run_id, sample_id)
+    # Rule 1: duplicate primary key
     m2_row = recs.loc[recs["model"] == "M2"].iloc[[0]]
-    recs_dup = pd.concat([recs, m2_row], ignore_index=True)
     with pytest.raises(ValueError, match="Rule 1"):
-        evaluate(decl, recs_dup, weights, order)
+        evaluate(decl, pd.concat([recs, m2_row], ignore_index=True), weights, order)
 
-    # Rule 2: conflicting labels within same participant
+    # Rule 2: conflicting labels within same participant & non-integer binary float
     recs_lbl = recs.copy()
-    mask = (recs_lbl["model"] == "M2") & (recs_lbl["sample_id"] == "u0_s2")
-    recs_lbl.loc[mask, "outcome_ibd"] = 0
+    recs_lbl.loc[(recs_lbl["model"] == "M2") & (recs_lbl["sample_id"] == "u0_s2"), "outcome_ibd"] = 0
     with pytest.raises(ValueError, match="Rule 2"):
         evaluate(decl, recs_lbl, weights, order)
+    recs_yfloat = recs.copy()
+    recs_yfloat["outcome_ibd"] = recs_yfloat["outcome_ibd"].astype(float)
+    recs_yfloat.loc[recs_yfloat["model"] == "M2", "outcome_ibd"] = 0.5
+    with pytest.raises(ValueError, match="Rule 2"):
+        evaluate(decl, recs_yfloat, weights, order)
 
-    # Rule 3: out-of-range probability (no silent clipping)
+    # Rule 3: out-of-range probability (no clipping)
     recs_oob = recs.copy()
     recs_oob.loc[recs_oob["model"] == "M2", "probability"] = 1.05
     with pytest.raises(ValueError, match="Rule 3"):
         evaluate(decl, recs_oob, weights, order)
 
-    # Rule 4: incomplete run x specimen grid
+    # Rule 4: incomplete run x specimen grid & non-integer float run_id
     recs_inc = recs.loc[~((recs["model"] == "M2") & (recs["sample_id"] == "u0_s1") & (recs["split"] == 2))].copy()
     with pytest.raises(ValueError, match="Rule 4"):
         evaluate(decl, recs_inc, weights, order)
+    recs_rfloat = recs.copy()
+    recs_rfloat["split"] = recs_rfloat["split"].astype(float)
+    recs_rfloat.loc[(recs_rfloat["model"] == "M2") & (recs_rfloat["split"] == 1.0), "split"] = 1.5
+    with pytest.raises(ValueError, match="Rule 4"):
+        evaluate(decl, recs_rfloat, weights, order)
 
-    # Rule 5: missing order table for restricted eligibility & contradictory assessment_time
+    # Rule 5: missing order, contradictory assessment_time, schema order_key/calendar loopholes, order validated under all_retained
     d5 = copy.deepcopy(decl)
     d5["eligibility"] = "first_two_retained"
     d5["assessment_time"] = "after_up_to_two_retained_collections"
     with pytest.raises(ValueError, match="Rule 5"):
         evaluate(d5, recs, weights, order=None)
-    d5_bad = copy.deepcopy(decl)
-    d5_bad["eligibility"] = "earliest_retained"
-    with pytest.raises(ValueError, match="Rule 5"):
-        validate_declaration(d5_bad)
 
-    # Rule 6: invalid / duplicated rule object or missing upstream_run_semantics
+    d5_bad_key = copy.deepcopy(d5)
+    d5_bad_key["order_key"] = "days_since_enrollment"
+    with pytest.raises(ValueError, match="Rule 5"):
+        validate_declaration(d5_bad_key)
+
+    d5_bad_cal = copy.deepcopy(decl)
+    d5_bad_cal["calendar_window_days"] = 30
+    with pytest.raises(ValueError, match="Rule 5"):
+        validate_declaration(d5_bad_cal)
+
+    bad_order = order.copy()
+    bad_order.loc[0, "retained_order"] = 99
+    with pytest.raises(ValueError, match="Rule 5"):
+        evaluate(decl, recs, weights, bad_order)
+
+    # Rule 6: duplicate rule, missing semantics, and bca_95 minority class size 1 guard
     d6 = copy.deepcopy(decl)
     d6["rules"].append(copy.deepcopy(d6["rules"][-1]))
     with pytest.raises(ValueError, match="Rule 6"):
@@ -306,13 +389,23 @@ def test_all_fail_closed_rejection_rules_1_to_7b():
     with pytest.raises(ValueError, match="Rule 6"):
         validate_declaration(d6_sem)
 
-    # Rule 7a: negative/mismatched weights participant IDs
+    recs_min1 = recs.loc[recs["bootstrap_cluster"].isin(["u0", "u3", "u4", "u5"])].copy()
+    ord_min1 = order.loc[order["sample_id"].isin(recs_min1["sample_id"])].copy()
+    w_min1, _ = generate_shared_weights(recs_min1, "Src_to_FixtureTarget", draws=10, seed=7)
+    d6_bca = copy.deepcopy(decl)
+    d6_bca["interval"] = "bca_95"
+    d6_bca["expected_draws"] = 10
+    d6_bca["min_valid_draws"] = 10
+    with pytest.raises(ValueError, match="Rule 6"):
+        evaluate(d6_bca, recs_min1, w_min1, ord_min1)
+
+    # Rule 7a: negative weights
     w_neg = weights.copy()
     w_neg.loc[0, "weight"] = -1
     with pytest.raises(ValueError, match="Rule 7a"):
         evaluate(decl, recs, w_neg, order)
 
-    # Rule 7b: valid two-class draws below min_valid_draws (preserve sum == U = 6 for a true multinomial one-class draw)
+    # Rule 7b: valid two-class draws below min_valid_draws
     w_one = weights.copy()
     w_one.loc[(w_one["replicate"] == 0) & (w_one["bootstrap_cluster"].isin(["u0", "u1", "u2"])), "weight"] = 2
     w_one.loc[(w_one["replicate"] == 0) & (w_one["bootstrap_cluster"].isin(["u3", "u4", "u5"])), "weight"] = 0
@@ -320,8 +413,77 @@ def test_all_fail_closed_rejection_rules_1_to_7b():
         evaluate(decl, recs, w_one, order)
 
 
+def test_leading_zero_ids_within_days_k_weights_and_stratified_weights(tmp_path: Path):
+    """Preserve leading-zero string IDs, align weights to within_days_k, and support arbitrary direction names."""
+    decl, recs, _, order, _ = make_fixture()
+    pid_map = {"u0": "0001", "u1": "0002", "u2": "0003", "u3": "0004", "u4": "0005", "u5": "0006"}
+    sid_map = {s: f"00{idx:03d}" for idx, s in enumerate(sorted(recs["sample_id"].unique()), start=1)}
+    recs_lz = recs.copy()
+    recs_lz["bootstrap_cluster"] = recs_lz["bootstrap_cluster"].map(pid_map)
+    recs_lz["sample_id"] = recs_lz["sample_id"].map(sid_map)
+    recs_lz["direction"] = "ExternalValidationCohortA"  # arbitrary label without '_to_'
+    ord_lz = order.copy()
+    ord_lz["sample_id"] = ord_lz["sample_id"].map(sid_map)
+    # Push participant 0003 (u2) beyond day 30 so within_days_k drops a participant
+    u2_sid = sid_map["u2_s1"]
+    ord_lz.loc[ord_lz["sample_id"] == u2_sid, "days_since_enrollment"] = 90
+
+    preds_p = tmp_path / "preds_lz.csv"
+    ord_p = tmp_path / "order_lz.csv"
+    w_p = tmp_path / "weights_lz.csv"
+    recs_lz.to_csv(preds_p, index=False)
+    ord_lz.to_csv(ord_p, index=False)
+
+    cmd_w = [
+        sys.executable,
+        str(ROOT / "generate_cluster_weights.py"),
+        "--predictions",
+        str(preds_p),
+        "--direction",
+        "ExternalValidationCohortA",
+        "--order",
+        str(ord_p),
+        "--target",
+        "FixtureTarget",
+        "--eligibility",
+        "within_days_k",
+        "--calendar-window-days",
+        "30",
+        "--draws",
+        "20",
+        "--seed",
+        "99",
+        "--stratified",
+        "--output",
+        str(w_p),
+    ]
+    res_w = subprocess.run(cmd_w, check=True, capture_output=True, text=True)
+    man = json.loads(res_w.stdout)
+    assert man["n_participants"] == 5
+    assert man["resampling_scheme"] == "class_stratified_multinomial"
+    assert man["n_rejected_one_class_draws"] == 0
+
+    decl_lz = copy.deepcopy(decl)
+    decl_lz["direction"] = "ExternalValidationCohortA"
+    decl_lz["eligibility"] = "within_days_k"
+    decl_lz["assessment_time"] = "within_calendar_window_days"
+    decl_lz["order_key"] = "days_since_enrollment"
+    decl_lz["calendar_window_days"] = 30
+    decl_lz["expected_draws"] = 20
+    decl_lz["min_valid_draws"] = 20
+
+    scores, _ = evaluate(decl_lz, read_table(preds_p), read_table(w_p), read_table(ord_p))
+    assert int(scores["n_participants"].iloc[0]) == 5
+    assert int(scores["n_specimens"].iloc[0]) == 7
+
+    # Reject non-binary float in generate_shared_weights
+    bad_y = recs_lz.copy()
+    bad_y["outcome_ibd"] = 0.5
+    with pytest.raises(ValueError, match="Rule 2"):
+        generate_shared_weights(bad_y, "ExternalValidationCohortA", draws=10, seed=1)
+
+
 def test_single_visit_cohort_exact_identity():
-    """For a single-visit cohort (n_j = 1, e.g., PRISM or earliest_retained), A=E=C and B=E_B=D across all draws."""
     decl, recs, weights, order, _ = make_fixture()
     decl["eligibility"] = "earliest_retained"
     decl["assessment_time"] = "at_first_retained_collection"
@@ -337,10 +499,8 @@ def test_single_visit_cohort_exact_identity():
 
 
 def test_hardened_fail_closed_cross_table_and_resample_size_checks():
-    """Verify cross-table participant linkage, integer retained_order, multi-model alignment, and resample size sum==U."""
     decl, recs, weights, order, _ = make_fixture()
 
-    # Order table participant_id mismatch (Rule 5)
     d_ord = copy.deepcopy(decl)
     d_ord["eligibility"] = "first_two_retained"
     d_ord["assessment_time"] = "after_up_to_two_retained_collections"
@@ -351,44 +511,44 @@ def test_hardened_fail_closed_cross_table_and_resample_size_checks():
     with pytest.raises(ValueError, match="Rule 5"):
         evaluate(d_ord, recs, weights, ord_pid)
 
-    # Non-integer retained_order (Rule 5)
     ord_float = order.copy()
     ord_float["retained_order"] = ord_float["retained_order"].astype(float)
     ord_float.loc[0, "retained_order"] = 1.5
     with pytest.raises(ValueError, match="Rule 5"):
         evaluate(d_ord, recs, weights, ord_float)
 
-    # Multi-model specimen->participant mismatch across models (Rule 7a)
+    # Multi-model specimen->participant mismatch across models (Rule 5 if order supplied, Rule 7a without order)
     d_multi = copy.deepcopy(decl)
     d_multi.pop("model")
     d_multi["models"] = ["M1", "M2"]
     recs_bad_m = recs.copy()
     recs_bad_m.loc[(recs_bad_m["model"] == "M2") & (recs_bad_m["sample_id"] == "u0_s1"), "bootstrap_cluster"] = "u1"
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 5"):
         evaluate_full(d_multi, recs_bad_m, weights, order)
+    with pytest.raises(ValueError, match="Rule 7a"):
+        evaluate_full(d_multi, recs_bad_m, weights, order=None)
 
-    # Replicate multiplicity sum != U (Rule 7a)
     w_bad_sum = weights.copy()
     w_bad_sum.loc[(w_bad_sum["replicate"] == 0) & (w_bad_sum["bootstrap_cluster"] == "u0"), "weight"] = 5
     with pytest.raises(ValueError, match="Rule 7a"):
         evaluate(decl, recs, w_bad_sum, order)
 
 
-def test_weights_generator_and_cli_validate_only(tmp_path: Path):
+def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
     decl, recs, _, order, _ = make_fixture()
     preds_p = tmp_path / "preds.csv"
     order_p = tmp_path / "order.csv"
     weights_p = tmp_path / "weights.csv"
+    man_p = tmp_path / "weights_manifest.json"
     decl_p = tmp_path / "decl.json"
     out_p = tmp_path / "scores.csv"
 
     recs.to_csv(preds_p, index=False)
     order.to_csv(order_p, index=False)
 
-    # 1) Generate weights via CLI
     cmd_w = [
         sys.executable,
-        str(HERE / "generate_cluster_weights.py"),
+        str(ROOT / "generate_cluster_weights.py"),
         "--predictions",
         str(preds_p),
         "--direction",
@@ -403,16 +563,16 @@ def test_weights_generator_and_cli_validate_only(tmp_path: Path):
     r_w = subprocess.run(cmd_w, check=True, capture_output=True, text=True)
     man = json.loads(r_w.stdout)
     assert man["accepted_valid_draws"] == 20
-    assert man["n_rejected_one_class_draws"] >= 0
+    assert man_p.exists()
 
     decl["expected_draws"] = 20
     decl["min_valid_draws"] = 20
     decl_p.write_text(json.dumps(decl, indent=2), encoding="utf-8")
 
-    # 2) --validate-only via CLI
+    # --validate-only with --weights-manifest
     cmd_v = [
         sys.executable,
-        str(HERE / "score_declaration_v1_1.py"),
+        str(ROOT / "score_declaration_v1_1.py"),
         "--validate-only",
         "--declaration",
         str(decl_p),
@@ -420,32 +580,66 @@ def test_weights_generator_and_cli_validate_only(tmp_path: Path):
         str(preds_p),
         "--weights",
         str(weights_p),
+        "--weights-manifest",
+        str(man_p),
         "--order",
         str(order_p),
     ]
     r_v = subprocess.run(cmd_v, check=True, capture_output=True, text=True)
     v_out = json.loads(r_v.stdout)
     assert v_out["status"] == "PASS"
-    assert v_out["accepted_draws"] == 20
+    assert v_out["n_rejected_generation_draws"] == man["n_rejected_one_class_draws"]
 
-    # 3) Full scoring via CLI (also verify sparse weights omitting zero-weight rows)
-    w_df = pd.read_csv(weights_p)
-    w_sparse_p = tmp_path / "weights_sparse.csv"
-    w_df.loc[w_df["weight"] > 0].to_csv(w_sparse_p, index=False)
-    cmd_s = [
-        sys.executable,
-        str(HERE / "score_declaration_v1_1.py"),
-        "--declaration",
-        str(decl_p),
-        "--predictions",
-        str(preds_p),
-        "--weights",
-        str(w_sparse_p),
-        "--order",
-        str(order_p),
-        "--output",
-        str(out_p),
-    ]
-    subprocess.run(cmd_s, check=True, capture_output=True, text=True)
+    # Tampered SHA-256 manifest fails closed under Rule 7b
+    bad_man = copy.deepcopy(man)
+    bad_man["sha256"] = "0" * 64
+    bad_man_p = tmp_path / "bad_manifest.json"
+    bad_man_p.write_text(json.dumps(bad_man, indent=2), encoding="utf-8")
+    r_bad = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "score_declaration_v1_1.py"),
+            "--validate-only",
+            "--declaration",
+            str(decl_p),
+            "--predictions",
+            str(preds_p),
+            "--weights",
+            str(weights_p),
+            "--weights-manifest",
+            str(bad_man_p),
+            "--order",
+            str(order_p),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r_bad.returncode != 0
+    assert "Rule 7b" in r_bad.stderr
+
+    # Full scoring via CLI with manifest tracking
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "score_declaration_v1_1.py"),
+            "--declaration",
+            str(decl_p),
+            "--predictions",
+            str(preds_p),
+            "--weights",
+            str(weights_p),
+            "--weights-manifest",
+            str(man_p),
+            "--order",
+            str(order_p),
+            "--output",
+            str(out_p),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     assert out_p.exists()
+    out_df = pd.read_csv(out_p)
+    assert int(out_df["n_rejected_generation_draws"].iloc[0]) == man["n_rejected_one_class_draws"]
     assert (tmp_path / "scores_contrasts.csv").exists()

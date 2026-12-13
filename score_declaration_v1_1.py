@@ -1,20 +1,26 @@
-"""Schema 1.1 fail-closed validator and exact-rational tie-aware dual-path post-fit scorer.
+"""Schema 1.1 fail-closed validator and exact-rational probability-aggregation dual-path scorer.
 
 Supports:
 - All six protocol objects (A, B, C, D, E, E_B)
-- Six declared metrics (roc_auc, average_precision, ap_minus_prevalence,
-  ap_skill_normalized [ceiling-rescaled], ap_std_05 [prevalence-invariant at pi0=0.5], brier)
-- Single-model ("model") and multi-model ("models") declarations with leader-turnover
-  and within-object bootstrap leader-instability baselines
+- Seven declared metrics (roc_auc, average_precision, ap_minus_prevalence,
+  ap_skill_normalized [ceiling-rescaled], ap_std_05 [prevalence-invariant at pi0=0.5],
+  brier, brier_skill_score) plus weighted_prevalence and constant_brier_baseline in scores output
+- Single-model ("model") and multi-model ("models") declarations with permutation-invariant
+  tie-aware leader instability, cross-object leader turnover, top-1 minus top-2 margin 95% CIs,
+  and paired difference-in-differences (Delta_DID) rule-by-model interaction contrasts
 - Ordered eligibility (all_retained, earliest_retained, first_two_retained,
   first_three_retained, within_days_k)
-- Shared participant-cluster bootstrap (percentile_95 and optional bca_95)
-- Fail-closed pre-scoring validation (Rules 1, 2, 3, 4, 5, 6, 7a, 7b) and --validate-only mode
-- Near-zero tolerance guard (1e-12) for constant baselines
+- Shared participant-cluster bootstrap (percentile_95 and optional bca_95 with mid-p ties
+  and minority-class jackknife guard)
+- Fail-closed pre-scoring validation (Rules 1, 2, 3, 4, 5, 6, 7a, 7b), optional
+  --weights-manifest SHA-256 verification, and --validate-only mode
+- Near-zero tolerance guard (1e-12) for constant baselines and exact ties
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.resources
 import json
 from fractions import Fraction
 from pathlib import Path
@@ -25,7 +31,20 @@ from jsonschema import Draft202012Validator
 from scipy.stats import norm
 
 HERE = Path(__file__).resolve().parent
-SCHEMA = json.loads((HERE / "scoring_declaration_v1_1.schema.json").read_text(encoding="utf-8"))
+
+
+def _load_schema() -> dict:
+    local = HERE / "scoring_declaration_v1_1.schema.json"
+    if local.exists():
+        return json.loads(local.read_text(encoding="utf-8"))
+    return json.loads(
+        importlib.resources.files("scoring_protocol_schema")
+        .joinpath("scoring_declaration_v1_1.schema.json")
+        .read_text(encoding="utf-8")
+    )
+
+
+SCHEMA = _load_schema()
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 ALL_METRICS = (
@@ -35,7 +54,10 @@ ALL_METRICS = (
     "ap_skill_normalized",
     "ap_std_05",
     "brier",
+    "brier_skill_score",
 )
+CORE_RANKING_METRICS = ("roc_auc", "ap_std_05", "brier")
+MINIMIZE_METRICS = {"brier"}
 CANONICAL_PAIRS = [
     ("E", "A"),
     ("C", "E"),
@@ -49,11 +71,13 @@ CANONICAL_PAIRS = [
 ]
 NEAR_ZERO_TOL = 1e-12
 
-# Backward-compatible interval alias normalization (canonical Schema 1.1 uses percentile_95 / bca_95)
-INTERVAL_ALIASES = {
-    "participant_percentile_95_linear_within_draw_contrasts": "percentile_95",
-    "participant_bca_95_within_draw_contrasts": "bca_95",
-}
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def exact_mean_float(values) -> float:
@@ -77,11 +101,16 @@ def exact_group_means(vec: np.ndarray, groups: list[np.ndarray]) -> np.ndarray:
     return out
 
 
-def score_vectorized_draws(y: np.ndarray, prob: np.ndarray, weights_mat: np.ndarray, chunk_size: int = 256) -> dict[str, np.ndarray]:
-    """Compute exact tie-grouped weighted AUROC, AP, AP-pi, (AP-pi)/(1-pi), AP_std(0.5), and Brier.
+def score_vectorized_draws(
+    y: np.ndarray,
+    prob: np.ndarray,
+    weights_mat: np.ndarray,
+    chunk_size: int = 256,
+) -> dict[str, np.ndarray]:
+    """Compute tie-grouped binary64 weighted AUROC, AP, AP-pi, (AP-pi)/(1-pi), AP_std(0.5), Brier, and BSS.
 
     Processes bootstrap draws in L3-cache-friendly chunks to minimize peak memory while preserving
-    bit-for-bit IEEE-754 float64 exactness.
+    bit-for-bit IEEE-754 binary64 exactness.
     """
     y = np.asarray(y, dtype=np.int64)
     prob = np.asarray(prob, dtype=np.float64)
@@ -90,7 +119,7 @@ def score_vectorized_draws(y: np.ndarray, prob: np.ndarray, weights_mat: np.ndar
         W = W[None, :]
     n_draws = W.shape[0]
 
-    # Group by exact descending IEEE-754 float64 value ONCE
+    # Group by exact descending IEEE-754 binary64 value once
     order = np.argsort(-prob, kind="mergesort")
     p_sorted = prob[order]
     y_sorted = y[order]
@@ -99,12 +128,12 @@ def score_vectorized_draws(y: np.ndarray, prob: np.ndarray, weights_mat: np.ndar
     change[0] = True
     change[1:] = p_sorted[1:] != p_sorted[:-1]
     starts = np.flatnonzero(change)
-    is_pos = (y_sorted == 1)
+    is_pos = y_sorted == 1
     is_neg = ~is_pos
     sq_err = (prob - y.astype(np.float64)) ** 2
 
     out = {m: np.empty(n_draws, dtype=np.float64) for m in ALL_METRICS}
-    single_group = (len(starts) == 1)
+    single_group = len(starts) == 1
 
     for s0 in range(0, n_draws, chunk_size):
         s1 = min(s0 + chunk_size, n_draws)
@@ -152,7 +181,12 @@ def score_vectorized_draws(y: np.ndarray, prob: np.ndarray, weights_mat: np.ndar
             ppv_05 = np.divide(num_std, den_std, out=np.zeros_like(num_std), where=den_std > 0)
             out["ap_std_05"][s0:s1] = np.sum(pg * ppv_05, axis=1) / npos
 
-        out["brier"][s0:s1] = (Wc @ sq_err) / tot_w
+        brier = (Wc @ sq_err) / tot_w
+        out["brier"][s0:s1] = brier
+        bs_ref = pi * (1.0 - pi)
+        out["brier_skill_score"][s0:s1] = np.divide(
+            bs_ref - brier, bs_ref, out=np.zeros_like(brier), where=bs_ref > 0
+        )
 
     return out
 
@@ -168,10 +202,15 @@ def validate_declaration(declaration: dict) -> None:
     error = next(VALIDATOR.iter_errors(declaration), None)
     if error is not None:
         path = error.json_path
-        rule_tag = "Rule 5" if any(k in path for k in ("eligibility", "assessment_time", "order_key", "calendar_window_days")) else "Rule 6"
-        raise ValueError(f"Scoring declaration failed schema at {path} ({rule_tag}): {error.message}")
-    if declaration["direction"].split("_to_")[-1] != declaration["target"]:
-        raise ValueError("Direction and target identifiers disagree (Rule 6)")
+        msg = error.message
+        is_r5 = any(
+            k in path or k in msg
+            for k in ("eligibility", "assessment_time", "order_key", "calendar_window_days")
+        )
+        rule_tag = "Rule 5" if is_r5 else "Rule 6"
+        raise ValueError(f"Scoring declaration failed schema at {path} ({rule_tag}): {msg}")
+    if "_to_" in declaration["direction"] and declaration["direction"].split("_to_")[-1] != declaration["target"]:
+        raise ValueError("Direction target suffix disagrees with declared target (Rule 6)")
     if declaration["min_valid_draws"] > declaration["expected_draws"]:
         raise ValueError("min_valid_draws cannot exceed expected_draws (Rule 7b)")
     rule_objects = [r["object"] for r in declaration["rules"]]
@@ -201,6 +240,62 @@ def read_table(path: Path) -> pd.DataFrame:
     return df.rename(columns=aliases)
 
 
+def _validate_order_table(
+    sub: pd.DataFrame,
+    order: pd.DataFrame,
+    declaration: dict,
+) -> pd.DataFrame:
+    """Validate specimen-order alignment and key integrity (Rule 5)."""
+    okey = declaration["order_key"]
+    if "target" not in order.columns or "sample_id" not in order.columns or okey not in order.columns:
+        raise ValueError(f"Specimen-order table missing required columns ('target', 'sample_id', '{okey}') (Rule 5)")
+    rank_cols = ["sample_id", okey]
+    has_order_pid = "bootstrap_cluster" in order.columns
+    if has_order_pid:
+        rank_cols.append("bootstrap_cluster")
+    ranks = order.loc[order["target"].astype(str).eq(str(declaration["target"])), rank_cols].copy()
+    if ranks.empty:
+        raise ValueError(f"Specimen-order table has no rows for target '{declaration['target']}' (Rule 5)")
+    ranks["sample_id"] = ranks["sample_id"].astype(str)
+    if ranks["sample_id"].duplicated().any():
+        raise ValueError("Duplicated specimen-order keys (Rule 5)")
+
+    if has_order_pid:
+        ranks["bootstrap_cluster"] = ranks["bootstrap_cluster"].astype(str)
+        ranks = ranks.rename(columns={"bootstrap_cluster": "_order_participant_id"})
+    samples = sub[["sample_id", "bootstrap_cluster"]].drop_duplicates().merge(
+        ranks, on="sample_id", how="left", validate="one_to_one"
+    )
+    if not samples[okey].notna().all() or samples[okey].astype(str).str.strip().eq("").any():
+        raise ValueError(f"Missing within-participant '{okey}' values (Rule 5)")
+    if has_order_pid and not samples["bootstrap_cluster"].eq(samples["_order_participant_id"]).all():
+        raise ValueError("Specimen-order participant_id disagrees with prediction registry participant_id (Rule 5)")
+
+    if okey == "days_since_enrollment":
+        try:
+            days = pd.to_numeric(samples[okey], errors="raise").to_numpy(dtype=np.float64)
+        except Exception as exc:
+            raise ValueError("Non-numeric days_since_enrollment value detected (Rule 5)") from exc
+        if not np.isfinite(days).all() or (days < 0).any():
+            raise ValueError("Non-finite or negative days_since_enrollment not permitted (Rule 5)")
+        samples[okey] = days
+        return samples
+
+    try:
+        rord_num = pd.to_numeric(samples[okey], errors="raise").to_numpy(dtype=np.float64)
+    except Exception as exc:
+        raise ValueError("Non-integer retained_order value detected (Rule 5)") from exc
+    if not np.isfinite(rord_num).all() or not np.all(np.equal(np.mod(rord_num, 1.0), 0.0)):
+        raise ValueError("Non-integer retained_order value detected (Rule 5)")
+    samples[okey] = rord_num.astype(np.int64)
+    if samples.duplicated(["bootstrap_cluster", okey]).any():
+        raise ValueError("Tied within-participant retained_order ranks (Rule 5)")
+    for pid, grp in samples.groupby("bootstrap_cluster"):
+        if not np.array_equal(np.sort(grp[okey].to_numpy()), np.arange(1, len(grp) + 1)):
+            raise ValueError(f"Incomplete or non-contiguous retained_order for participant {pid} (Rule 5)")
+    return samples
+
+
 def select_records_for_model(
     frame: pd.DataFrame,
     order: pd.DataFrame | None,
@@ -214,32 +309,42 @@ def select_records_for_model(
         raise ValueError(f"Missing required prediction columns {missing_cols} (Rule 1)")
 
     sub = frame.loc[
-        (frame["direction"] == declaration["direction"]) & (frame["model"] == model_name),
+        (frame["direction"].astype(str) == str(declaration["direction"]))
+        & (frame["model"].astype(str) == str(model_name)),
         required,
     ].copy()
-    if sub.empty or sub.duplicated(["sample_id", "split"]).any() or sub.isna().any().any():
-        raise ValueError(f"Empty, missing, or duplicate (direction, model, run_id, sample_id) keys for '{model_name}' (Rule 1)")
-    if sub["sample_id"].eq("").any() or sub["bootstrap_cluster"].eq("").any():
+    if sub.empty or sub.isna().any().any():
+        raise ValueError(f"Empty or missing prediction records for '{model_name}' (Rule 1)")
+    sub["sample_id"] = sub["sample_id"].astype(str)
+    sub["bootstrap_cluster"] = sub["bootstrap_cluster"].astype(str)
+    if sub["sample_id"].str.strip().eq("").any() or sub["bootstrap_cluster"].str.strip().eq("").any():
         raise ValueError(f"Missing specimen or participant identifiers for '{model_name}' (Rule 1)")
 
     try:
-        sub["split"] = pd.to_numeric(sub["split"], errors="raise").astype(int)
+        split_num = pd.to_numeric(sub["split"], errors="raise").to_numpy(dtype=np.float64)
     except Exception as exc:
         raise ValueError(f"Non-integer run_id/split value for '{model_name}' (Rule 4)") from exc
+    if not np.isfinite(split_num).all() or not np.all(np.equal(np.mod(split_num, 1.0), 0.0)):
+        raise ValueError(f"Non-integer run_id/split value for '{model_name}' (Rule 4)")
+    sub["split"] = split_num.astype(np.int64)
+
+    if sub.duplicated(["sample_id", "split"]).any():
+        raise ValueError(f"Duplicate (direction, model, run_id, sample_id) keys for '{model_name}' (Rule 1)")
 
     try:
-        sub["outcome_ibd"] = pd.to_numeric(sub["outcome_ibd"], errors="raise")
+        y_num = pd.to_numeric(sub["outcome_ibd"], errors="raise").to_numpy(dtype=np.float64)
     except Exception as exc:
         raise ValueError(f"Non-numeric outcome_ibd value for '{model_name}' (Rule 2)") from exc
+    if not np.isfinite(y_num).all() or not np.all(np.isin(y_num, [0.0, 1.0])):
+        raise ValueError(f"Invalid non-binary outcome_ibd label for '{model_name}' (Rule 2)")
+    sub["outcome_ibd"] = y_num.astype(np.int64)
 
     try:
-        sub["probability"] = pd.to_numeric(sub["probability"], errors="raise")
+        sub["probability"] = pd.to_numeric(sub["probability"], errors="raise").astype(np.float64)
     except Exception as exc:
         raise ValueError(f"Non-numeric probability value for '{model_name}' (Rule 3)") from exc
 
     # Rule 2: within-participant constant binary label policy
-    if not sub["outcome_ibd"].isin([0, 1]).all():
-        raise ValueError(f"Invalid non-binary outcome_ibd label for '{model_name}' (Rule 2)")
     if not sub.groupby("sample_id")[["bootstrap_cluster", "outcome_ibd"]].nunique().eq(1).all().all():
         raise ValueError(f"Conflicting specimen ownership or outcome_ibd across runs for '{model_name}' (Rule 2)")
     if not sub.groupby("bootstrap_cluster")["outcome_ibd"].nunique().eq(1).all():
@@ -247,7 +352,7 @@ def select_records_for_model(
             f"Conflicting outcome_ibd within participant violating constant_within_participant for '{model_name}' (Rule 2)"
         )
 
-    # Rule 3: finite unrounded probabilities in [0, 1] (never clip silently)
+    # Rule 3: finite probabilities strictly within [0, 1] (no clipping)
     if not (np.isfinite(sub["probability"]).all() and sub["probability"].between(0.0, 1.0).all()):
         raise ValueError(
             f"Non-finite or out-of-range probability outside [0, 1] for '{model_name}'; diagnose and re-export upstream (Rule 3)"
@@ -259,55 +364,24 @@ def select_records_for_model(
     if not sub.groupby("sample_id")["split"].size().eq(len(declaration["expected_runs"])).all():
         raise ValueError(f"Incomplete run-by-specimen grid for '{model_name}' (Rule 4)")
 
-    # Rule 5: specimen ordering and eligibility filter
+    # Rule 5: validate order table whenever supplied (including under all_retained), then filter
     elig = declaration["eligibility"]
     if elig == "all_retained":
+        if order is not None:
+            _validate_order_table(sub, order, declaration)
         return sub
 
     if order is None:
         raise ValueError("Restricted eligibility requires specimen-order table (Rule 5)")
 
+    samples = _validate_order_table(sub, order, declaration)
     okey = declaration["order_key"]
-    if "target" not in order.columns or "sample_id" not in order.columns or okey not in order.columns:
-        raise ValueError(f"Specimen-order table missing required columns ('target', 'sample_id', '{okey}') (Rule 5)")
-    rank_cols = ["sample_id", okey]
-    has_order_pid = "bootstrap_cluster" in order.columns
-    if has_order_pid:
-        rank_cols.append("bootstrap_cluster")
-    ranks = order.loc[order["target"].eq(declaration["target"]), rank_cols].copy()
-    if ranks.empty:
-        raise ValueError(f"Specimen-order table has no rows for target '{declaration['target']}' (Rule 5)")
-    if ranks["sample_id"].duplicated().any():
-        raise ValueError("Duplicated specimen-order keys (Rule 5)")
-
-    if has_order_pid:
-        ranks = ranks.rename(columns={"bootstrap_cluster": "_order_participant_id"})
-    samples = sub[["sample_id", "bootstrap_cluster"]].drop_duplicates().merge(
-        ranks, on="sample_id", how="left", validate="one_to_one"
-    )
-    if not samples[okey].notna().all():
-        raise ValueError(f"Missing within-participant '{okey}' values (Rule 5)")
-    if has_order_pid and not samples["bootstrap_cluster"].eq(samples["_order_participant_id"]).all():
-        raise ValueError("Specimen-order participant_id disagrees with prediction registry participant_id (Rule 5)")
-
     if elig == "within_days_k":
-        days = pd.to_numeric(samples[okey], errors="raise")
-        if not np.isfinite(days).all() or (days < 0).any():
-            raise ValueError("Non-finite or negative days_since_enrollment not permitted (Rule 5)")
-        kept = samples.loc[days <= float(declaration["calendar_window_days"]), "sample_id"]
+        kept = samples.loc[samples[okey] <= float(declaration["calendar_window_days"]), "sample_id"]
         if kept.empty:
             raise ValueError("No specimens retained within declared calendar_window_days (Rule 5)")
         return sub.loc[sub["sample_id"].isin(kept)].copy()
 
-    rord_num = pd.to_numeric(samples[okey], errors="raise")
-    if not np.isfinite(rord_num).all() or not np.all(np.equal(np.mod(rord_num.to_numpy(dtype=np.float64), 1.0), 0.0)):
-        raise ValueError("Non-integer retained_order value detected (Rule 5)")
-    samples[okey] = rord_num.astype(int)
-    if samples.duplicated(["bootstrap_cluster", okey]).any():
-        raise ValueError("Tied within-participant retained_order ranks (Rule 5)")
-    for pid, grp in samples.groupby("bootstrap_cluster"):
-        if not np.array_equal(np.sort(grp[okey].to_numpy()), np.arange(1, len(grp) + 1)):
-            raise ValueError(f"Incomplete or non-contiguous retained_order for participant {pid} (Rule 5)")
     cap = {"earliest_retained": 1, "first_two_retained": 2, "first_three_retained": 3}[elig]
     kept = samples.loc[samples[okey] <= cap, "sample_id"]
     return sub.loc[sub["sample_id"].isin(kept)].copy()
@@ -325,23 +399,36 @@ def validate_weights_and_extract(
     if missing_w:
         raise ValueError(f"Weights table missing columns {missing_w} (Rule 7a)")
 
-    local_w = weights.loc[weights["direction"].eq(declaration["direction"])].copy()
+    local_w = weights.loc[weights["direction"].astype(str).eq(str(declaration["direction"]))].copy()
     if local_w.empty or local_w["replicate"].nunique() != declaration["expected_draws"]:
         raise ValueError("Requested draw set does not match expected_draws (Rule 7a)")
+    local_w["bootstrap_cluster"] = local_w["bootstrap_cluster"].astype(str)
     if local_w.duplicated(["replicate", "bootstrap_cluster"]).any() or local_w.isna().any().any():
         raise ValueError("Missing or duplicate participant bootstrap multiplicities (Rule 7a)")
 
-    weight_pids = set(local_w["bootstrap_cluster"].astype(str).unique())
+    weight_pids = set(local_w["bootstrap_cluster"].unique())
     target_pids = set(pid_list)
     if weight_pids != target_pids:
         raise ValueError(
-            f"Bootstrap weights participant set disagrees with eligible target participants (extra={len(weight_pids - target_pids)}, missing={len(target_pids - weight_pids)}) (Rule 7a)"
+            f"Bootstrap weights participant set disagrees with eligible target participants "
+            f"(extra={len(weight_pids - target_pids)}, missing={len(target_pids - weight_pids)}) (Rule 7a)"
         )
 
-    w_num = pd.to_numeric(local_w["weight"], errors="raise")
-    if (w_num < 0).any() or not np.all(np.equal(np.mod(w_num.to_numpy(dtype=np.float64), 1.0), 0.0)):
+    try:
+        w_num = pd.to_numeric(local_w["weight"], errors="raise").to_numpy(dtype=np.float64)
+    except Exception as exc:
+        raise ValueError("Non-numeric bootstrap multiplicity detected (Rule 7a)") from exc
+    if not np.isfinite(w_num).all() or (w_num < 0).any() or not np.all(np.equal(np.mod(w_num, 1.0), 0.0)):
         raise ValueError("Negative or non-integer bootstrap multiplicity detected (Rule 7a)")
-    local_w["weight"] = w_num.astype(np.float64)
+    local_w["weight"] = w_num
+
+    try:
+        rep_num = pd.to_numeric(local_w["replicate"], errors="raise").to_numpy(dtype=np.float64)
+    except Exception as exc:
+        raise ValueError("Non-integer replicate index in weights table (Rule 7a)") from exc
+    if not np.isfinite(rep_num).all() or not np.all(np.equal(np.mod(rep_num, 1.0), 0.0)):
+        raise ValueError("Non-integer replicate index in weights table (Rule 7a)")
+    local_w["replicate"] = rep_num.astype(np.int64)
 
     w_piv = (
         local_w.pivot(index="replicate", columns="bootstrap_cluster", values="weight")
@@ -364,11 +451,23 @@ def validate_weights_and_extract(
     rejected_count = int((~valid_mask).sum())
     if valid_count < declaration["min_valid_draws"]:
         raise ValueError(
-            f"Only {valid_count} valid two-class draws retained ({rejected_count} rejected), below min_valid_draws={declaration['min_valid_draws']} (Rule 7b)"
+            f"Only {valid_count} valid two-class draws retained ({rejected_count} rejected), "
+            f"below min_valid_draws={declaration['min_valid_draws']} (Rule 7b)"
         )
 
     pw_all = np.vstack([np.ones((1, len(pid_list)), dtype=np.float64), pw_boot[valid_mask]])
     return pw_all, valid_count, rejected_count
+
+
+def _verify_weights_manifest(weights_path: Path, manifest: dict) -> int:
+    expected_sha = manifest.get("sha256")
+    if expected_sha is not None:
+        actual_sha = sha256_file(weights_path)
+        if str(actual_sha).lower() != str(expected_sha).lower():
+            raise ValueError(
+                f"Weights CSV SHA-256 mismatch against manifest ({actual_sha} != {expected_sha}) (Rule 7b)"
+            )
+    return int(manifest.get("n_rejected_one_class_draws", 0))
 
 
 def summarize_interval(
@@ -380,14 +479,16 @@ def summarize_interval(
     point = float(values[0])
     boot = np.asarray(values[1:], dtype=np.float64)
     bmean = float(np.mean(boot))
-    norm_method = INTERVAL_ALIASES.get(method, method)
 
-    if norm_method == "bca_95" and jackknife_values is not None:
+    if method == "bca_95" and jackknife_values is not None:
+        j_arr = np.asarray(jackknife_values, dtype=np.float64)
+        if not np.all(np.isfinite(j_arr)):
+            raise ValueError("Non-finite leave-one-out jackknife value encountered under bca_95 (Rule 6)")
         n_boot = len(boot)
-        prop_less = float(np.mean(boot < point))
+        # Mid-p tie counting avoids bias under discrete bootstrap ties
+        prop_less = float((np.sum(boot < point) + 0.5 * np.sum(boot == point)) / n_boot)
         prop_less = min(max(prop_less, 0.5 / n_boot), 1.0 - 0.5 / n_boot)
         z0 = float(norm.ppf(prop_less))
-        j_arr = np.asarray(jackknife_values, dtype=np.float64)
         j_diff = np.mean(j_arr) - j_arr
         denom = 6.0 * (float(np.sum(j_diff ** 2)) ** 1.5)
         acc = float(np.sum(j_diff ** 3)) / denom if denom > 0.0 else 0.0
@@ -418,6 +519,7 @@ def validate_inputs(
     records: pd.DataFrame,
     weights: pd.DataFrame,
     order: pd.DataFrame | None = None,
+    n_rejected_generation_draws: int | None = None,
 ) -> dict:
     """Run all 7 fail-closed pre-scoring rules without computing scores (--validate-only)."""
     validate_declaration(declaration)
@@ -441,14 +543,18 @@ def validate_inputs(
         if ref_samples is None:
             ref_samples = samples
             ref_people = people
-        else:
-            if not samples.equals(ref_samples):
-                raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7a)")
+        elif not samples.equals(ref_samples):
+            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7a)")
 
     pid_list = ref_people["bootstrap_cluster"].tolist()
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
+    if declaration["interval"] == "bca_95":
+        if int((py == 1).sum()) < 2 or int((py == 0).sum()) < 2:
+            raise ValueError(
+                "bca_95 requires at least 2 positive and 2 negative eligible participants for finite jackknife (Rule 6)"
+            )
     _, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
-    return {
+    out = {
         "status": "PASS",
         "schema_version": declaration["schema_version"],
         "direction": declaration["direction"],
@@ -461,6 +567,9 @@ def validate_inputs(
         "accepted_draws": valid_count,
         "n_rejected_one_class_draws": rejected_count,
     }
+    if n_rejected_generation_draws is not None:
+        out["n_rejected_generation_draws"] = int(n_rejected_generation_draws)
+    return out
 
 
 def _score_single_model_arrays(
@@ -488,7 +597,7 @@ def _score_single_model_arrays(
         .to_numpy(dtype=np.float64)
     )
 
-    # Exact-rational averages (single binary64 rounding per averaging step; two-step for D preserves Eq. 7)
+    # Exact-rational probability aggregation (single binary64 rounding per averaging step)
     p_bar = exact_mean_matrix_rows(prob_mat)
     q_runs = np.vstack([exact_group_means(prob_mat[r], groups) for r in range(len(run_ids))])
     q_bar = exact_group_means(p_bar, groups)
@@ -497,7 +606,6 @@ def _score_single_model_arrays(
     requested_metrics = list(declaration["metrics"])
 
     def mean_over_runs(eval_fn, mat_ref: np.ndarray):
-        # Deduplicate identical run vectors (e.g., deterministic full-source refits) with exact bit-for-bit parity
         if len(run_ids) > 1 and np.all(mat_ref == mat_ref[0:1]):
             pr0 = eval_fn(0)
             return {m: pr0[m].copy() for m in requested_metrics}
@@ -519,8 +627,11 @@ def _score_single_model_arrays(
         scores_by_obj["D"] = score_vectorized_draws(py, q_bar, pw_all)
 
     jk_by_obj = None
-    norm_interval = INTERVAL_ALIASES.get(declaration["interval"], declaration["interval"])
-    if norm_interval == "bca_95":
+    if declaration["interval"] == "bca_95":
+        if int((py == 1).sum()) < 2 or int((py == 0).sum()) < 2:
+            raise ValueError(
+                "bca_95 requires at least 2 positive and 2 negative eligible participants for finite jackknife (Rule 6)"
+            )
         u = len(people)
         pw_jk = np.ones((u, u), dtype=np.float64) - np.eye(u, dtype=np.float64)
         sw_jk = pw_jk[:, spec_to_pidx]
@@ -542,14 +653,36 @@ def _score_single_model_arrays(
     return scores_by_obj, jk_by_obj
 
 
+def _canonical_leader_sets(oriented_mat: np.ndarray, sorted_models: list[str]) -> list[frozenset[str]]:
+    """Return exact tie-aware leader sets at tolerance NEAR_ZERO_TOL, invariant to input model order."""
+    best = np.max(oriented_mat, axis=0)
+    is_leader = (best[None, :] - oriented_mat) <= NEAR_ZERO_TOL
+    n_cols = oriented_mat.shape[1]
+    return [
+        frozenset(sorted_models[i] for i in np.flatnonzero(is_leader[:, col]))
+        for col in range(n_cols)
+    ]
+
+
+def _format_leader_set(lset: frozenset[str]) -> str:
+    return "|".join(sorted(lset))
+
+
 def evaluate(
     declaration: dict,
     records: pd.DataFrame,
     weights: pd.DataFrame,
     order: pd.DataFrame | None = None,
+    n_rejected_generation_draws: int | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Evaluate a single-model or multi-model declaration and return (scores_df, contrasts_df)."""
-    scores_df, contrasts_df, _ = evaluate_full(declaration, records, weights, order)
+    scores_df, contrasts_df, _ = evaluate_full(
+        declaration,
+        records,
+        weights,
+        order,
+        n_rejected_generation_draws=n_rejected_generation_draws,
+    )
     return scores_df, contrasts_df
 
 
@@ -558,6 +691,7 @@ def evaluate_full(
     records: pd.DataFrame,
     weights: pd.DataFrame,
     order: pd.DataFrame | None = None,
+    n_rejected_generation_draws: int | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Evaluate declaration returning (scores_df, contrasts_df, rankings_df)."""
     validate_declaration(declaration)
@@ -591,16 +725,22 @@ def evaluate_full(
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
     pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
 
+    # Complete-target prevalences for specimen-weighted (A, B) vs participant-weighted (C, D, E, E_B) objects
+    pi_specimen = float(ref_samples["outcome_ibd"].mean())
+    pi_participant = float(ref_people["outcome_ibd"].mean())
+
     requested_metrics = list(declaration["metrics"])
     requested_objects = [r["object"] for r in declaration["rules"]]
     score_rows, contrast_rows = [], []
     all_draw_arrays: dict[str, dict[str, dict[str, np.ndarray]]] = {}
+    all_jk_arrays: dict[str, dict[str, dict[str, np.ndarray]] | None] = {}
 
     for m_name in models:
         scores_by_obj, jk_by_obj = _score_single_model_arrays(
             declaration, frames_by_model[m_name], pw_all, ref_samples, ref_people
         )
         all_draw_arrays[m_name] = scores_by_obj
+        all_jk_arrays[m_name] = jk_by_obj
 
         common = {
             "schema_version": declaration["schema_version"],
@@ -614,15 +754,30 @@ def evaluate_full(
             "expected_draws": int(declaration["expected_draws"]),
             "accepted_draws": valid_count,
             "n_rejected_one_class_draws": rejected_count,
+            "n_rejected_generation_draws": (
+                int(n_rejected_generation_draws) if n_rejected_generation_draws is not None else pd.NA
+            ),
         }
 
         for rule in declaration["rules"]:
             obj = rule["object"]
+            obj_pi = pi_specimen if rule["target_weighting"] == "equal_specimens" else pi_participant
+            obj_bs_ref = obj_pi * (1.0 - obj_pi)
             for m in requested_metrics:
                 jk_v = jk_by_obj[obj][m] if jk_by_obj is not None else None
                 pt, bmean, lo, hi, _ = summarize_interval(scores_by_obj[obj][m], declaration["interval"], jk_v)
                 score_rows.append(
-                    {**common, **rule, "metric": m, "point": pt, "bootstrap_mean": bmean, "ci_low": lo, "ci_high": hi}
+                    {
+                        **common,
+                        **rule,
+                        "weighted_prevalence": obj_pi,
+                        "constant_brier_baseline": obj_bs_ref,
+                        "metric": m,
+                        "point": pt,
+                        "bootstrap_mean": bmean,
+                        "ci_low": lo,
+                        "ci_high": hi,
+                    }
                 )
 
         for left, right in CANONICAL_PAIRS:
@@ -646,56 +801,115 @@ def evaluate_full(
                         }
                     )
 
-    # Multi-model leader-turnover & within-object bootstrap leader-instability baseline
+    # Permutation-invariant tie-aware multi-model ranking audit with top-2 margin 95% CIs and Delta_DID
     ranking_rows = []
-    if len(models) >= 2 and "roc_auc" in requested_metrics:
-        # Per-object leader instability baseline + plug-in top-2 margin
-        leader_idx_by_obj = {}
-        for obj in requested_objects:
-            mat = np.vstack([all_draw_arrays[m][obj]["roc_auc"] for m in models])  # (M, 1 + B)
-            plug_order = np.argsort(-mat[:, 0], kind="mergesort")
-            top1_idx, top2_idx = int(plug_order[0]), int(plug_order[1])
-            top1_margin = float(mat[top1_idx, 0] - mat[top2_idx, 0])
-            boot_leaders = np.argmax(mat[:, 1:], axis=0)
-            leader_idx_by_obj[obj] = (top1_idx, top2_idx, top1_margin, boot_leaders)
-            instab = float(np.mean(boot_leaders != top1_idx))
-            ranking_rows.append(
-                {
-                    "direction": declaration["direction"],
-                    "eligibility": declaration["eligibility"],
-                    "metric": "roc_auc",
-                    "analysis_type": "within_object_instability_baseline",
-                    "object_or_contrast": obj,
-                    "plugin_leader": models[top1_idx],
-                    "plugin_runner_up": models[top2_idx],
-                    "plugin_top2_margin": top1_margin,
-                    "turnover_or_instability_rate": instab,
-                    "plugin_leader_flipped": False,
-                    "n_models": len(models),
-                    "accepted_draws": valid_count,
-                }
-            )
-        for left, right in [("B", "A"), ("E", "A"), ("C", "A"), ("D", "A"), ("D", "B")]:
-            if left in leader_idx_by_obj and right in leader_idx_by_obj:
-                l_top1, _, _, l_boot = leader_idx_by_obj[left]
-                r_top1, _, _, r_boot = leader_idx_by_obj[right]
-                turnover = float(np.mean(l_boot != r_boot))
+    if len(models) >= 2:
+        sorted_models = sorted(models)
+        rank_metrics = [m for m in CORE_RANKING_METRICS if m in requested_metrics]
+        if not rank_metrics:
+            rank_metrics = list(requested_metrics)
+
+        for r_metric in rank_metrics:
+            sign = -1.0 if r_metric in MINIMIZE_METRICS else 1.0
+            oriented_by_obj: dict[str, np.ndarray] = {}
+            jk_oriented_by_obj: dict[str, np.ndarray | None] = {}
+            leader_info: dict[str, tuple[frozenset[str], list[frozenset[str]], int, int]] = {}
+
+            for obj in requested_objects:
+                mat = sign * np.vstack([all_draw_arrays[m][obj][r_metric] for m in sorted_models])  # (M, 1 + B)
+                oriented_by_obj[obj] = mat
+                if declaration["interval"] == "bca_95":
+                    jk_oriented_by_obj[obj] = sign * np.vstack(
+                        [all_jk_arrays[m][obj][r_metric] for m in sorted_models]
+                    )
+                else:
+                    jk_oriented_by_obj[obj] = None
+
+                lsets = _canonical_leader_sets(mat, sorted_models)
+                plug_set = lsets[0]
+                boot_sets = lsets[1:]
+                # Canonical plug-in ordering: descending oriented score, then alphabetical model name
+                plug_order = sorted(range(len(sorted_models)), key=lambda i: (-round(float(mat[i, 0]), 12), sorted_models[i]))
+                top1_idx, top2_idx = plug_order[0], plug_order[1]
+                margin_vec = mat[top1_idx] - mat[top2_idx]
+                jk_margin = (
+                    (jk_oriented_by_obj[obj][top1_idx] - jk_oriented_by_obj[obj][top2_idx])
+                    if jk_oriented_by_obj[obj] is not None
+                    else None
+                )
+                m_pt, _, m_lo, m_hi, m_excl0 = summarize_interval(margin_vec, declaration["interval"], jk_margin)
+                instab = float(np.mean([bs != plug_set for bs in boot_sets]))
+                tie_rate = float(np.mean([len(bs) > 1 for bs in boot_sets]))
+                leader_info[obj] = (plug_set, boot_sets, top1_idx, top2_idx)
+
                 ranking_rows.append(
                     {
                         "direction": declaration["direction"],
                         "eligibility": declaration["eligibility"],
-                        "metric": "roc_auc",
-                        "analysis_type": "cross_object_leader_turnover",
-                        "object_or_contrast": f"{left}_vs_{right}",
-                        "plugin_leader": f"{models[r_top1]} -> {models[l_top1]}",
-                        "plugin_runner_up": "",
-                        "plugin_top2_margin": np.nan,
-                        "turnover_or_instability_rate": turnover,
-                        "plugin_leader_flipped": bool(l_top1 != r_top1),
-                        "n_models": len(models),
+                        "metric": r_metric,
+                        "analysis_type": "within_object_instability_baseline",
+                        "object_or_contrast": obj,
+                        "plugin_leader": _format_leader_set(plug_set),
+                        "plugin_runner_up": sorted_models[top2_idx],
+                        "plugin_top2_margin": m_pt,
+                        "plugin_top2_margin_ci_low": m_lo,
+                        "plugin_top2_margin_ci_high": m_hi,
+                        "plugin_top2_margin_ci_excludes_zero": m_excl0,
+                        "turnover_or_instability_rate": instab,
+                        "boot_tie_rate": tie_rate,
+                        "plugin_leader_flipped": False,
+                        "did_top2_pair": "",
+                        "did_top2_point": np.nan,
+                        "did_top2_ci_low": np.nan,
+                        "did_top2_ci_high": np.nan,
+                        "did_top2_ci_excludes_zero": False,
+                        "n_models": len(sorted_models),
                         "accepted_draws": valid_count,
                     }
                 )
+
+            for left, right in CANONICAL_PAIRS:
+                if left in leader_info and right in leader_info:
+                    l_plug, l_boot, _, _ = leader_info[left]
+                    r_plug, r_boot, r_top1, r_top2 = leader_info[right]
+                    turnover = float(np.mean([lb != rb for lb, rb in zip(l_boot, r_boot)]))
+                    tie_either = float(np.mean([(len(lb) > 1 or len(rb) > 1) for lb, rb in zip(l_boot, r_boot)]))
+                    # Paired difference-in-differences for reference object's plug-in top-1 vs top-2
+                    did_vec = (oriented_by_obj[left][r_top1] - oriented_by_obj[left][r_top2]) - (
+                        oriented_by_obj[right][r_top1] - oriented_by_obj[right][r_top2]
+                    )
+                    if jk_oriented_by_obj[left] is not None and jk_oriented_by_obj[right] is not None:
+                        jk_did = (jk_oriented_by_obj[left][r_top1] - jk_oriented_by_obj[left][r_top2]) - (
+                            jk_oriented_by_obj[right][r_top1] - jk_oriented_by_obj[right][r_top2]
+                        )
+                    else:
+                        jk_did = None
+                    d_pt, _, d_lo, d_hi, d_excl0 = summarize_interval(did_vec, declaration["interval"], jk_did)
+                    ranking_rows.append(
+                        {
+                            "direction": declaration["direction"],
+                            "eligibility": declaration["eligibility"],
+                            "metric": r_metric,
+                            "analysis_type": "cross_object_leader_turnover",
+                            "object_or_contrast": f"{left}_vs_{right}",
+                            "plugin_leader": f"{_format_leader_set(r_plug)} -> {_format_leader_set(l_plug)}",
+                            "plugin_runner_up": "",
+                            "plugin_top2_margin": np.nan,
+                            "plugin_top2_margin_ci_low": np.nan,
+                            "plugin_top2_margin_ci_high": np.nan,
+                            "plugin_top2_margin_ci_excludes_zero": False,
+                            "turnover_or_instability_rate": turnover,
+                            "boot_tie_rate": tie_either,
+                            "plugin_leader_flipped": bool(l_plug != r_plug),
+                            "did_top2_pair": f"{sorted_models[r_top1]}_minus_{sorted_models[r_top2]}",
+                            "did_top2_point": d_pt,
+                            "did_top2_ci_low": d_lo,
+                            "did_top2_ci_high": d_hi,
+                            "did_top2_ci_excludes_zero": d_excl0,
+                            "n_models": len(sorted_models),
+                            "accepted_draws": valid_count,
+                        }
+                    )
 
     return pd.DataFrame(score_rows), pd.DataFrame(contrast_rows), pd.DataFrame(ranking_rows)
 
@@ -705,8 +919,14 @@ def main() -> None:
     parser.add_argument("--declaration", type=Path, required=True, help="Schema 1.1 JSON declaration path.")
     parser.add_argument("--predictions", type=Path, required=True, help="Supplied upstream prediction registry CSV.")
     parser.add_argument("--weights", type=Path, required=True, help="Shared participant-cluster weights CSV.")
+    parser.add_argument(
+        "--weights-manifest",
+        type=Path,
+        default=None,
+        help="Optional weights manifest JSON for SHA-256 verification and generation-stage rejected-draw tracking.",
+    )
     parser.add_argument("--order", type=Path, default=None, help="Specimen ordering CSV (required for restricted eligibility).")
-    parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7 fail-closed validation and exit.")
+    parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7b fail-closed validation and exit.")
     parser.add_argument("--output", "--out", dest="output", type=Path, default=None, help="Output scores CSV path.")
     parser.add_argument("--contrasts-output", type=Path, default=None, help="Output contrasts CSV path.")
     parser.add_argument("--ranking-output", type=Path, default=None, help="Optional multi-model leader-turnover CSV path.")
@@ -717,15 +937,26 @@ def main() -> None:
     weights_df = read_table(args.weights)
     order_df = read_table(args.order) if args.order is not None else None
 
+    gen_rejected = None
+    if args.weights_manifest is not None:
+        manifest = json.loads(args.weights_manifest.read_text(encoding="utf-8"))
+        gen_rejected = _verify_weights_manifest(args.weights, manifest)
+
     if args.validate_only:
-        summary = validate_inputs(decl, preds_df, weights_df, order_df)
+        summary = validate_inputs(decl, preds_df, weights_df, order_df, n_rejected_generation_draws=gen_rejected)
         print(json.dumps(summary, indent=2))
         return
 
     if args.output is None:
         parser.error("--output is required unless --validate-only is specified")
 
-    scores, contrasts, rankings = evaluate_full(decl, preds_df, weights_df, order_df)
+    scores, contrasts, rankings = evaluate_full(
+        decl,
+        preds_df,
+        weights_df,
+        order_df,
+        n_rejected_generation_draws=gen_rejected,
+    )
     out_con = args.contrasts_output or args.output.with_name(args.output.stem + "_contrasts.csv")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     scores.to_csv(args.output, index=False)
