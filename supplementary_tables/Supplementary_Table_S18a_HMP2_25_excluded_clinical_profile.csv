@@ -1,0 +1,39 @@
+scope,variable,type,excluded_25_n,excluded_25_summary,matched_105_n,matched_105_summary,p_value,bh_fdr_q
+all_130,IBD diagnosis (CD or UC),binary,25,24/25 (96.0%),105,79/105 (75.2%),0.0257917036032269,0.0700060526373302
+all_130,Crohn's disease (CD),binary,25,16/25 (64.0%),105,49/105 (46.7%),0.1811017882199447,0.3440933976178949
+all_130,"Retained metagenomic collections (HMP2-full 1,584)",continuous,25,"1.00 [1.00, 1.00] (mean 1.84)",105,"13.00 [11.00, 19.00] (mean 14.65)",2.258889295465803e-14,2.1459448306925131e-13
+all_130,Follow-up span across retained metagenomes (weeks),continuous,25,"0.00 [0.00, 0.00] (mean 2.76)",105,"42.00 [37.00, 46.00] (mean 41.84)",1.3389639266668e-14,2.1459448306925131e-13
+all_130,Consent age (years),continuous,20,"23.50 [15.00, 39.00] (mean 26.45)",104,"21.00 [14.00, 40.25] (mean 27.74)",0.9430691969280254,1.0
+all_130,Pediatric (<18 years),binary,20,8/20 (40.0%),104,50/104 (48.1%),0.6265730577864201,0.8503491498529988
+all_130,Female sex,binary,25,12/25 (48.0%),105,52/105 (49.5%),1.0,1.0
+all_130,Participant median fecal calprotectin (ug/g),continuous,12,"214.74 [155.09, 240.18] (mean 204.27)",85,"33.10 [16.37, 194.43] (mean 99.06)",0.001252129954184,0.005947617282374
+all_130,Earliest available fecal calprotectin (ug/g),continuous,12,"237.78 [155.09, 240.53] (mean 200.79)",85,"79.82 [17.30, 207.41] (mean 120.35)",0.0052958376833333,0.0201241831966665
+all_130,Participant median HBI (CD activity),continuous,16,"2.50 [1.75, 4.25] (mean 2.88)",50,"2.00 [1.00, 2.88] (mean 2.11)",0.1188055838253569,0.2508117880757535
+all_130,Participant median SCCAI (UC activity),continuous,7,"2.00 [1.00, 4.00] (mean 2.71)",32,"2.00 [1.00, 3.00] (mean 2.09)",0.7368611920103305,0.933357509879752
+all_130,Antibiotics exposure (any retained MG visit),binary,25,5/25 (20.0%),105,48/105 (45.7%),0.023171587041902,0.0700060526373302
+all_130,Immunosuppressants/steroids (any retained MG visit),binary,25,8/25 (32.0%),105,38/105 (36.2%),0.8174785769055697,0.970755810075364
+all_130,"Biologics (infliximab or adalimumab, decoded any visit)",binary,1,1/1 (100.0%),88,29/88 (33.0%),0.3370786516853933,0.5337078651685395
+all_130,Enrollment site: Cedars-Sinai,binary,25,6/25 (24.0%),105,27/105 (25.7%),1.0,1.0
+all_130,Enrollment site: Cincinnati,binary,25,2/25 (8.0%),105,31/105 (29.5%),0.0382747939154925,0.0909026355492948
+all_130,Enrollment site: Emory,binary,25,7/25 (28.0%),105,4/105 (3.8%),0.0008643984438529,0.0054745234777352
+all_130,Enrollment site: MGH,binary,25,9/25 (36.0%),105,28/105 (26.7%),0.4594378821015183,0.6714861353791421
+all_130,Enrollment site: MGH Pediatrics,binary,25,1/25 (4.0%),105,15/105 (14.3%),0.3060565696042422,0.5286431656800548
+ibd_103_only,IBD diagnosis (CD or UC),binary,24,24/24 (100.0%),79,79/79 (100.0%),1.0,1.0
+ibd_103_only,Crohn's disease (CD),binary,24,16/24 (66.7%),79,49/79 (62.0%),0.8105234939169665,0.8555525769123535
+ibd_103_only,"Retained metagenomic collections (HMP2-full 1,584)",continuous,24,"1.00 [1.00, 1.00] (mean 1.71)",79,"13.00 [11.00, 18.00] (mean 14.32)",3.516519744825383e-13,3.340693757584114e-12
+ibd_103_only,Follow-up span across retained metagenomes (weeks),continuous,24,"0.00 [0.00, 0.00] (mean 2.58)",79,"41.00 [37.00, 46.00] (mean 41.34)",2.104911241296751e-13,3.340693757584114e-12
+ibd_103_only,Consent age (years),continuous,19,"25.00 [15.00, 39.00] (mean 27.05)",78,"20.00 [15.00, 37.00] (mean 27.10)",0.7604018389571604,0.8498608788344734
+ibd_103_only,Pediatric (<18 years),binary,19,7/19 (36.8%),78,38/78 (48.7%),0.4446982940672025,0.6499436605597576
+ibd_103_only,Female sex,binary,24,11/24 (45.8%),79,41/79 (51.9%),0.6468436621017368,0.8193353053288667
+ibd_103_only,Participant median fecal calprotectin (ug/g),continuous,11,"212.35 [146.79, 241.45] (mean 201.27)",62,"90.53 [19.93, 221.34] (mean 125.88)",0.0302729211485429,0.1150371003644631
+ibd_103_only,Earliest available fecal calprotectin (ug/g),continuous,11,"238.26 [146.79, 240.73] (mean 197.47)",62,"163.67 [25.22, 231.09] (mean 145.11)",0.0724273380660609,0.1965884890364512
+ibd_103_only,Participant median HBI (CD activity),continuous,16,"2.50 [1.75, 4.25] (mean 2.88)",50,"2.00 [1.00, 2.88] (mean 2.11)",0.1188055838253569,0.2508117880757535
+ibd_103_only,Participant median SCCAI (UC activity),continuous,7,"2.00 [1.00, 4.00] (mean 2.71)",32,"2.00 [1.00, 3.00] (mean 2.09)",0.7368611920103305,0.8498608788344734
+ibd_103_only,Antibiotics exposure (any retained MG visit),binary,24,5/24 (20.8%),79,39/79 (49.4%),0.017864529153048,0.0848565134769782
+ibd_103_only,Immunosuppressants/steroids (any retained MG visit),binary,24,8/24 (33.3%),79,38/79 (48.1%),0.2454028570309657,0.4662654283588349
+ibd_103_only,"Biologics (infliximab or adalimumab, decoded any visit)",binary,1,1/1 (100.0%),67,29/67 (43.3%),0.4411764705882353,0.6499436605597576
+ibd_103_only,Enrollment site: Cedars-Sinai,binary,24,6/24 (25.0%),79,26/79 (32.9%),0.6158358881992074,0.8193353053288667
+ibd_103_only,Enrollment site: Cincinnati,binary,24,2/24 (8.3%),79,22/79 (27.8%),0.0558564409197291,0.1768787295791424
+ibd_103_only,Enrollment site: Emory,binary,24,6/24 (25.0%),79,4/79 (5.1%),0.0098329323857912,0.0622752384433447
+ibd_103_only,Enrollment site: MGH,binary,24,9/24 (37.5%),79,15/79 (19.0%),0.0953699167080424,0.2265035521816007
+ibd_103_only,Enrollment site: MGH Pediatrics,binary,24,1/24 (4.2%),79,12/79 (15.2%),0.2902561769873389,0.5013515784326764

@@ -643,3 +643,36 @@ def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
     out_df = pd.read_csv(out_p)
     assert int(out_df["n_rejected_generation_draws"].iloc[0]) == man["n_rejected_one_class_draws"]
     assert (tmp_path / "scores_contrasts.csv").exists()
+
+
+def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
+    """Reject missing (replicate, bootstrap_cluster) weight cells and align top-1/top-2 ordering to NEAR_ZERO_TOL."""
+    decl, recs, weights, order, _ = make_fixture()
+
+    # Dropping one cell (even with weight=0) from dense weights grid must fail closed under Rule 7a
+    zero_rows = weights.loc[weights["weight"] == 0]
+    assert not zero_rows.empty
+    w_missing = weights.drop(index=zero_rows.index[0]).copy()
+    with pytest.raises(ValueError, match="Rule 7a"):
+        evaluate(decl, recs, w_missing, order)
+
+    # Boundary test: two models separated by 2e-13 across 1e-12 decimal rounding boundary (0.5000000000004 vs .0006)
+    from score_declaration_v1_1 import NEAR_ZERO_TOL, _canonical_leader_sets
+
+    models = ["Alpha", "Beta", "Gamma"]
+    mat = np.array(
+        [
+            [0.5000000000004, 0.5000000000004],
+            [0.5000000000006, 0.5000000000006],
+            [0.4000000000000, 0.4000000000000],
+        ],
+        dtype=np.float64,
+    )
+    lsets = _canonical_leader_sets(mat, models)
+    assert lsets[0] == frozenset({"Alpha", "Beta"})
+    # Under NEAR_ZERO_TOL-aligned canonical ordering, Alpha precedes Beta alphabetically inside the tied leader set
+    plug_vals = mat[:, 0]
+    in_leader = sorted([i for i in range(len(models)) if models[i] in lsets[0]], key=lambda i: models[i])
+    assert models[in_leader[0]] == "Alpha"
+    assert models[in_leader[1]] == "Beta"
+    assert abs(plug_vals[1] - plug_vals[0]) <= NEAR_ZERO_TOL

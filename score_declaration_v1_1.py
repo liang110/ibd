@@ -432,10 +432,15 @@ def validate_weights_and_extract(
 
     w_piv = (
         local_w.pivot(index="replicate", columns="bootstrap_cluster", values="weight")
-        .reindex(columns=pid_list, fill_value=0.0)
-        .fillna(0.0)
+        .reindex(columns=pid_list)
         .sort_index()
     )
+    if w_piv.isna().any().any():
+        n_miss = int(w_piv.isna().sum().sum())
+        raise ValueError(
+            f"Incomplete dense (replicate, bootstrap_cluster) weights matrix: {n_miss} missing cell(s); "
+            f"explicitly supply all U={len(pid_list)} participants for every replicate (Rule 7a)"
+        )
     pw_boot = w_piv.to_numpy(dtype=np.float64)
     row_sums = pw_boot.sum(axis=1)
     if not np.all(row_sums == float(len(pid_list))):
@@ -628,6 +633,8 @@ def _score_single_model_arrays(
 
     jk_by_obj = None
     if declaration["interval"] == "bca_95":
+        # Standard leave-one-participant-out jackknife acceleration (matched to unstratified cluster resampling;
+        # under class-stratified bootstrap weights, standard LOO serves as an unstratified jackknife approximation).
         if int((py == 1).sum()) < 2 or int((py == 0).sum()) < 2:
             raise ValueError(
                 "bca_95 requires at least 2 positive and 2 negative eligible participants for finite jackknife (Rule 6)"
@@ -828,8 +835,25 @@ def evaluate_full(
                 lsets = _canonical_leader_sets(mat, sorted_models)
                 plug_set = lsets[0]
                 boot_sets = lsets[1:]
-                # Canonical plug-in ordering: descending oriented score, then alphabetical model name
-                plug_order = sorted(range(len(sorted_models)), key=lambda i: (-round(float(mat[i, 0]), 12), sorted_models[i]))
+                # Canonical plug-in ordering strictly aligned with NEAR_ZERO_TOL leader sets
+                # (avoiding decimal-rounding boundary discontinuities while preserving alphabetical tie-breaks).
+                plug_vals = mat[:, 0]
+                in_leader = sorted(
+                    [i for i in range(len(sorted_models)) if sorted_models[i] in plug_set],
+                    key=lambda i: sorted_models[i],
+                )
+                rem = [i for i in range(len(sorted_models)) if sorted_models[i] not in plug_set]
+                rem_ordered: list[int] = []
+                while rem:
+                    best_rem = max(float(plug_vals[i]) for i in rem)
+                    band = sorted(
+                        [i for i in rem if (best_rem - float(plug_vals[i])) <= NEAR_ZERO_TOL],
+                        key=lambda i: sorted_models[i],
+                    )
+                    rem_ordered.extend(band)
+                    band_set = set(band)
+                    rem = [i for i in rem if i not in band_set]
+                plug_order = in_leader + rem_ordered
                 top1_idx, top2_idx = plug_order[0], plug_order[1]
                 margin_vec = mat[top1_idx] - mat[top2_idx]
                 jk_margin = (

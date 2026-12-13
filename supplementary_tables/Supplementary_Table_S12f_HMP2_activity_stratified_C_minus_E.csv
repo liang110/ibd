@@ -1,0 +1,13 @@
+direction,activity_criterion,stratum,n_specimens,n_ibd_participants,n_ctrl_participants,E_auroc,C_auroc,C_minus_E_auroc,C_minus_E_lo,C_minus_E_hi,ci_excludes_zero,accepted_draws,rejected_draws
+PRISM_to_HMP2_full,fecalcal_ge_150,active_IBD_vs_controls,570,45,27,0.7409,0.7547,0.0138,-0.0046,0.0347,False,2000,0
+PRISM_to_HMP2_full,fecalcal_ge_150,remission_IBD_vs_controls,593,50,27,0.6883,0.7007,0.0125,-0.0092,0.0341,False,2000,0
+PRISM_to_HMP2_full,clinical_HBI5_SCCAI3,active_IBD_vs_controls,675,59,27,0.7323,0.752,0.0197,0.0014,0.042,True,2000,0
+PRISM_to_HMP2_full,clinical_HBI5_SCCAI3,remission_IBD_vs_controls,1241,92,27,0.7098,0.7258,0.016,-0.0019,0.0359,False,2000,0
+NielsenESP_to_HMP2_full,fecalcal_ge_150,active_IBD_vs_controls,570,45,27,0.7117,0.7284,0.0167,-0.0014,0.0355,False,2000,0
+NielsenESP_to_HMP2_full,fecalcal_ge_150,remission_IBD_vs_controls,593,50,27,0.6677,0.677,0.0094,-0.0073,0.0253,False,2000,0
+NielsenESP_to_HMP2_full,clinical_HBI5_SCCAI3,active_IBD_vs_controls,675,59,27,0.7319,0.7395,0.0075,-0.0067,0.0221,False,2000,0
+NielsenESP_to_HMP2_full,clinical_HBI5_SCCAI3,remission_IBD_vs_controls,1241,92,27,0.6773,0.6948,0.0176,0.0037,0.0313,True,2000,0
+NielsenHB_2014_to_HMP2_full,fecalcal_ge_150,active_IBD_vs_controls,570,45,27,0.7095,0.7333,0.0238,0.0014,0.0501,True,2000,0
+NielsenHB_2014_to_HMP2_full,fecalcal_ge_150,remission_IBD_vs_controls,593,50,27,0.6585,0.6659,0.0075,-0.0152,0.0286,False,2000,0
+NielsenHB_2014_to_HMP2_full,clinical_HBI5_SCCAI3,active_IBD_vs_controls,675,59,27,0.7264,0.7458,0.0193,-0.0013,0.0383,False,2000,0
+NielsenHB_2014_to_HMP2_full,clinical_HBI5_SCCAI3,remission_IBD_vs_controls,1241,92,27,0.6659,0.6908,0.025,0.0057,0.0446,True,2000,0

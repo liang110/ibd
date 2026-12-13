@@ -91,8 +91,10 @@ if (length(common_ids) == 0) {
 }
 if (allow_subset && (length(missing_in_meta) > 0 || length(missing_in_pm) > 0)) {
   message(sprintf(
-    "[--allow-subset] Retained %d matched specimens; excluded %d pred_matrix-only and %d metadata-only IDs.",
-    length(common_ids), length(missing_in_meta), length(missing_in_pm)
+    "[--allow-subset] Retained %d matched specimens; excluded %d pred_matrix-only ID(s) [%s] and %d metadata-only ID(s) [%s].",
+    length(common_ids),
+    length(missing_in_meta), paste(sort(missing_in_meta), collapse = ","),
+    length(missing_in_pm), paste(sort(missing_in_pm), collapse = ",")
   ))
 }
 

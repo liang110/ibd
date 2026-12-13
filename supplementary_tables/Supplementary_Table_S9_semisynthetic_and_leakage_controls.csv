@@ -1,0 +1,10 @@
+Control_Type,Scenario,Observed_Metric,Pass_Rate
+Semi-synthetic (v2),Null,Target AUROC 0.512 +/- 0.035,10/10
+Semi-synthetic (v2),Batch only,Target AUROC 0.495 +/- 0.050,10/10
+Semi-synthetic (v2),Signal only,Target AUROC 0.738 +/- 0.076,8/10
+Semi-synthetic (v2),Reversing batch,Target AUROC 0.737 +/- 0.063,7/10
+Semi-synthetic (v2),Signal preservation (background permutation),Target AUROC 0.753 +/- 0.034,10/10
+Leakage control,Ungrouped random split (1-NN),Mean 43.0 overlapping participants; inflated AUROC 0.945,Leakage demonstrated
+Leakage control,Participant-grouped split (1-NN),0 overlapping participants; null AUROC 0.464,10/10 PASS
+Leakage control,Forbidden clinical metadata rows (20 forbidden keys),Intercepted before feature ingestion,10/10 PASS
+Algorithmic self-audit,Source-only preprocessing & selection protocol gates,Target excluded from selection/preprocessing/scaling,10/10 PASS

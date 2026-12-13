@@ -1,0 +1,23 @@
+Analysis,Setting,Mean_AUROC,Mean_AP,Mean_Brier,Extra
+Feature_contract_495438,"cap=100, min_prev=0.10",0.6799,0.7581,0.2595,max |dAUROC|=0.0291
+Feature_contract_495438,"cap=126, min_prev=0.05",0.6626,0.7479,0.2708,max |dAUROC|=0.0811
+Feature_contract_495438,"cap=126, min_prev=0.10 (default)",0.6763,0.7558,0.2627,max |dAUROC|=0.0000
+Feature_contract_495438,"cap=126, min_prev=0.20",0.677,0.7554,0.2557,max |dAUROC|=0.0865
+Feature_contract_495438,"cap=50, min_prev=0.10",0.6805,0.7501,0.2623,max |dAUROC|=0.1095
+PRISM_internal_origin,Discovery(155)->Validation(65) L2,0.789,0.899,0.228,SD 0.045 / 0.021 / 0.016
+PRISM_internal_origin,Discovery(155)->Validation(65) RF,0.824,0.914,0.179,SD 0.019 / 0.009 / 0.013
+PRISM_internal_origin,Validation(65)->Discovery(155) L2,0.881,0.963,0.117,SD 0.008 / 0.004 / 0.008
+PRISM_internal_origin,Validation(65)->Discovery(155) RF,0.888,0.968,0.118,SD 0.006 / 0.002 / 0.001
+Retained_mass_floor_B2000,None (median n=385),0.7054,0.7789,0.2577,min valid draws=2000/2000 (max rejected=0)
+Retained_mass_floor_B2000,>=0.25 (median n=385),0.7055,0.7791,0.2576,min valid draws=2000/2000 (max rejected=0)
+Retained_mass_floor_B2000,>=0.50 (median n=368),0.7012,0.7791,0.2586,min valid draws=2000/2000 (max rejected=0)
+Retained_mass_floor_B2000,>=0.75 (median n=202),0.704,0.7841,0.2641,min valid draws=2000/2000 (max rejected=0)
+Retained_mass_floor_B2000,>=0.90 (median n=38),0.7158,0.8351,0.2605,min valid draws=1899/2000 (max rejected=101)
+PRISM_origin_stratified_transfer_L2_B2000,HMP2_to_PRISM | US_discovery_155,0.8556,0.9517,0.2391,"AUROC 95% CI [0.7732, 0.9228]; n_IBD=121, n_ctrl=34, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,HMP2_to_PRISM | NL_validation_65,0.8774,0.9349,0.2146,"AUROC 95% CI [0.7704, 0.9538]; n_IBD=43, n_ctrl=22, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,HMP2_full_to_PRISM | US_discovery_155,0.7766,0.8954,0.2128,"AUROC 95% CI [0.6615, 0.8749]; n_IBD=121, n_ctrl=34, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,HMP2_full_to_PRISM | NL_validation_65,0.7738,0.8739,0.2224,"AUROC 95% CI [0.6431, 0.8817]; n_IBD=43, n_ctrl=22, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,NielsenHB_2014_to_PRISM | US_discovery_155,0.7307,0.915,0.1716,"AUROC 95% CI [0.6409, 0.8116]; n_IBD=121, n_ctrl=34, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,NielsenHB_2014_to_PRISM | NL_validation_65,0.7865,0.8964,0.1898,"AUROC 95% CI [0.6650, 0.8911]; n_IBD=43, n_ctrl=22, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,NielsenESP_to_PRISM | US_discovery_155,0.8048,0.9384,0.1528,"AUROC 95% CI [0.7252, 0.8772]; n_IBD=121, n_ctrl=34, rej=0"
+PRISM_origin_stratified_transfer_L2_B2000,NielsenESP_to_PRISM | NL_validation_65,0.8658,0.9369,0.1604,"AUROC 95% CI [0.7591, 0.9520]; n_IBD=43, n_ctrl=22, rej=0"

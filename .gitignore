@@ -28,3 +28,7 @@ data/private/
 !reproducibility/publication/**/*.csv
 !reproducibility/supplementary_source_data/**/*.csv
 !reproducibility/validation/contract_fixture/*.csv
+!supplementary_tables/
+!supplementary_tables/*.csv
+!examples/minimal_demo/
+!examples/minimal_demo/*.csv

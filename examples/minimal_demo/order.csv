@@ -1,0 +1,11 @@
+target,sample_id,retained_order,days_since_enrollment
+DemoTarget,u0_s1,1,0
+DemoTarget,u0_s2,2,14
+DemoTarget,u0_s3,3,45
+DemoTarget,u1_s1,1,0
+DemoTarget,u2_s1,1,0
+DemoTarget,u3_s1,1,0
+DemoTarget,u4_s1,1,0
+DemoTarget,u4_s2,2,20
+DemoTarget,u5_s1,1,0
+DemoTarget,u5_s2,2,60
