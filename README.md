@@ -1,44 +1,107 @@
-# IBD microbiome post-fit evaluation contract
+# Declarative Post-Fit Scoring Protocol for Repeated-Sample Microbiome Predictions (Schema 1.1)
 
-This repository contains the source implementation and a minimal reader for the post-fit evaluation contract. The reader scores supplied prediction probabilities by specimen or participant and checks specimen order, participant labels and required fields.
+This repository provides the reference implementation of the **Schema 1.1 declarative post-fit scoring protocol** for repeated-sample binary prediction benchmarks with participant-constant diagnostic labels, together with the upstream IBD microbiome transfer-benchmark source code and complete publication result tables.
 
-## Minimal reader example
+## Protocol Overview
 
-Run from the repository root:
+Given supplied specimen-level prediction probabilities from any upstream classifier, Schema 1.1 evaluates six formal reporting objects along two zero-residual telescoping paths:
 
-    python -m pip install -r requirements.txt
-    python reproducibility/examples/custom_panel/verify_example.py --output reader_custom
-    python reproducibility/validation/contract_fixture/validate_fixture.py
-    python reproducibility/validation/contract_fixture/validate_adversarial_fixture.py
-    python -m pytest -q tests/test_registered_replay.py
+- **Run-averaged path**: `A` (equal-specimen) → `E` (equal-participant specimen reweighting) → `C` (equal-participant within-person probability average), yielding `C - A = (E - A) + (C - E)`.
+- **Run-ensembled path**: `B` (equal-specimen probability ensemble) → `E_B` (equal-participant ensembled specimen reweighting) → `D` (equal-participant ensembled average), yielding `D - B = (E_B - B) + (D - E_B)`.
 
-The interface returns four primary reporting objects, A–D. E is an equal-participant-weighted specimen object used to decompose the A→E→C contrast. It is emitted for this audit and is not a fifth primary claim. The example writes scores and paired contrasts, while the validation fixtures reject malformed mappings, conflicting labels and other incompatible requests.
+Key software capabilities:
+- **Machine-readable JSON contract**: `scoring_declaration_v1_1.schema.json` (Draft 2020-12) covering `label_policy = "constant_within_participant"`, explicit `upstream_run_semantics`, ordered eligibility windows (`all_retained`, `earliest_retained`, `first_two_retained`, `first_three_retained`, `within_days_k`), six metrics (`roc_auc`, `average_precision`, `ap_minus_prevalence`, `ap_skill_normalized`, `ap_std_05`, `brier`), and shared participant-cluster bootstrap intervals (`percentile_95`, `bca_95`).
+- **Seven fail-closed pre-scoring rules (Rules 1–7b)**: `--validate-only` checks primary key uniqueness, within-participant label constancy, finite `[0, 1]` probabilities (no silent clipping), complete run × specimen coverage, contiguous specimen ordering and cross-table participant linkage, schema compliance, shared multiplicity matrix alignment (`sum = U`), and minimum valid two-class draws.
+- **Exact-rational probability averaging & tie-grouped scoring**: `score_declaration_v1_1.py` performs each probability averaging step in exact rational arithmetic (`fractions.Fraction`) before rounding once to IEEE-754 `binary64`, with half-credit AUROC and tie-grouped step-integral AP / `AP_std(0.5)`.
+- **Native R `SIAMCAT 2.14.0` fail-closed export**: `export_siamcat_to_schema_v1_1.R` validates ID uniqueness, exact metadata alignment, binary participant-constant labels, `[0, 1]` probabilities, and contiguous visit order before writing Schema 1.1 CSVs.
 
-The declaration-aware reader example validates the scoring declaration before scoring. The registered prediction replay is a separate result-level path for a validated prediction table and participant-multiplicity table:
+## Installation
 
-    python scripts/replay_registered.py --predictions reproducibility/examples/custom_panel/predictions.csv --weights reproducibility/examples/custom_panel/weights.csv --output-dir reader_replay
+The post-fit reader depends only on `numpy`, `pandas`, `scipy`, and `jsonschema` (**Python >= 3.10**; no `scikit-learn` or `xgboost` dependency is required for post-fit scoring):
 
-The replay writes cell summaries, cell-level draws, paired contrasts and rankings. Its ranking file orders models by bootstrap-mean metric for each cell; the manuscript model-ranking audit uses complete-target AUROC. This fixture requires no restricted cohort files.
+```bash
+pip install -r requirements.txt
+# or install CLI entrypoints and package in editable mode:
+pip install -e .
+```
 
-## Inputs and outputs
+To run the full upstream classifier training and cross-cohort benchmark pipeline (`src/ibd_microbiome_framework/` and `scripts/`), install the optional benchmark extras:
 
-The canonical minimum interface is recorded in `reproducibility/interface/Minimum_IO_Specification.json`. The public prediction fixture uses the columns `direction`, `model`, `run_id`, `sample_id`, `participant_id`, `y_true` and `y_prob`. The participant-multiplicity fixture uses `direction`, `replicate_id`, `participant_id` and `multiplicity`. The replay entry point maps these public fields to its internal scoring schema and also accepts the registered internal names (`split`, `outcome_ibd`, `probability` and `bootstrap_cluster`) for result-level inputs. Result-level tables used by the manuscript are in `reproducibility/publication/` and `reproducibility/supplementary_source_data/`. Figure 2 panel-c values are in `reproducibility/publication/Figure2.csv`; Figure 5 panels d/e are in `reproducibility/publication/Figure5de.csv`. The claim–evidence–limit matrix is in `reproducibility/supplementary_source_data/Supplementary_Table_S11.csv`. Cohort matrices, participant identifiers, specimen order, prediction registries and participant multiplicities are obtained or reconstructed under the original providers’ access terms and are not redistributed here.
+```bash
+pip install -e ".[benchmark,dev]"
+```
 
-## Source reconstruction and prediction replay
+## Five-Step Workflow (Minimal Demo — No Restricted Cohort Data Required)
 
-For source reconstruction, obtain the HMP2/IBDMDB, Franzosa/PRISM and NielsenHB_2014 inputs under the original provider terms and run the permitted local workflow:
+Run directly from the repository root using the bundled synthetic demo in `examples/minimal_demo/`:
 
-    python scripts/prepare_manuscript_contract.py --source-root <permitted-source-root> --provider-metadata <provider-metadata.csv> --prediction-registry <prediction-registry.csv> --output-dir <private-contract-dir>
-    python scripts/run_standard_model_benchmark.py --contract-dir <private-contract-dir> --source-root <permitted-source-root> --nielsen-projection <nielsen-projection.csv> --nielsen-manifest <nielsen-manifest.csv> --output-dir <private-results>
+```bash
+# Step 1: Generate deterministic shared participant-cluster bootstrap weights
+python generate_cluster_weights.py \
+  --predictions examples/minimal_demo/predictions.csv \
+  --direction DemoSrc_to_DemoTarget \
+  --draws 200 \
+  --seed 20261212 \
+  --output examples/minimal_demo/weights.csv
 
-This path refits the declared source models and requires permitted local cohort inputs. A registered prediction replay starts from an existing permitted prediction registry, retained-order table and participant multiplicity table, then applies the same declaration and validation interface without refitting a model. Both paths use the same A–D interface and emit the diagnostic E object for the A→E→C decomposition.
+# Steps 2–3: Run Rules 1–7b fail-closed pre-scoring validation
+python score_declaration_v1_1.py \
+  --validate-only \
+  --declaration examples/minimal_demo/declaration_multi.json \
+  --predictions examples/minimal_demo/predictions.csv \
+  --weights examples/minimal_demo/weights.csv \
+  --order examples/minimal_demo/order.csv
 
-The published transfer analyses use a declared 126-coordinate unlabeled transductive feature contract. This vocabulary is defined without disease labels but is not a source-only feature discovery step. A strict source-only analysis must define and report a separate vocabulary.
+# Step 4: Execute dual-path six-object scoring, paired contrasts, and leader-turnover audit
+python score_declaration_v1_1.py \
+  --declaration examples/minimal_demo/declaration_multi.json \
+  --predictions examples/minimal_demo/predictions.csv \
+  --weights examples/minimal_demo/weights.csv \
+  --order examples/minimal_demo/order.csv \
+  --output examples/minimal_demo/out_scores.csv \
+  --contrasts-output examples/minimal_demo/out_contrasts.csv \
+  --ranking-output examples/minimal_demo/out_rankings.csv
+```
 
-`requirements.txt` pins the public reader environment. The full source benchmark uses the package dependencies in `pyproject.toml` and its optional benchmark extras.
+Reference outputs (`expected_scores.csv`, `expected_contrasts.csv`, `expected_rankings.csv`, `weights_manifest.json`) are provided in `examples/minimal_demo/` for verification.
+
+## Native R `SIAMCAT 2.14.0` Interoperability
+
+Export predictions from a fitted external `SIAMCAT` object into Schema 1.1 long-format CSVs (fail-closed on duplicate or unmatched `sample_id` values by default; pass `--allow-subset` only to log an explicit subsetting step):
+
+```bash
+Rscript export_siamcat_to_schema_v1_1.R \
+  siamcat_external.rds target_metadata.csv \
+  PRISM_to_HMP2_matched siamcat_lasso \
+  siamcat_predictions.csv siamcat_order.csv
+```
+
+## Repository Contents
+
+- `scoring_declaration_v1_1.schema.json`: Canonical JSON Schema (Draft 2020-12) for Schema 1.1 declarations.
+- `score_declaration_v1_1.py`: Fail-closed validator, exact-rational dual-path scorer (`A, B, C, D, E, E_B`), and multi-model leader-turnover evaluator.
+- `generate_cluster_weights.py`: Deterministic `Multinomial(U, 1/U)` shared participant-cluster weight generator with one-class draw rejection and SHA-256 manifest output.
+- `export_siamcat_to_schema_v1_1.R`: Fail-closed R export script for `SIAMCAT 2.14.0` external prediction matrices.
+- `example_declaration_v1_1.json` / `example_multimodel_declaration_v1_1.json`: Single-model and multi-model Schema 1.1 declaration templates.
+- `examples/minimal_demo/`: Self-contained synthetic multi-visit demo with expected reference outputs.
+- `supplementary_tables/`: Complete set of 4 Main Tables and 41 Supplementary Tables (CSV) supporting all manuscript claims.
+- `tests/test_protocol_v1_1.py`: Automated verification suite covering exact-rational dyadic parity, `AP_std(0.5)` prevalence invariance, single-visit cohort identity (`A = E = C`, `B = E_B = D`), `R = 1` collapse, `within_days_k` & `bca_95`, multi-model turnover, all fail-closed Rules 1–7b, cross-table participant linkage, resample size (`sum = U`), and CLI end-to-end execution.
+- `src/ibd_microbiome_framework/` & `scripts/`: Upstream CLR compositional preprocessing (`CLR -> StandardScaler -> mutual_info_classif`), participant-grouped cross-cohort benchmark training, and reproducibility utilities. Cohort matrices and restricted metadata must be obtained under the original providers' access terms (HMP2/IBDMDB, Franzosa/PRISM, NielsenHB_2014).
+
+## Automated Verification
+
+Run the Schema 1.1 protocol test suite (requires only the minimal reader environment):
+
+```bash
+pytest -v tests/test_protocol_v1_1.py
+```
+
+Run the full repository test suite (including upstream benchmark modules):
+
+```bash
+pytest -q
+```
 
 ## License
 
 MIT.
-
-The reader names the ordered eligibility rule “up-to-two retained specimens”. A participant with one retained specimen contributes one record. Existing machine-readable fixture names are preserved for interface compatibility.
