@@ -688,3 +688,25 @@ def test_weights_manifest_missing_sha256_fails_closed(tmp_path: Path):
         _verify_weights_manifest(w_file, {"n_rejected_one_class_draws": 0})
     with pytest.raises(ValueError, match="Rule 7b"):
         _verify_weights_manifest(w_file, {"sha256": "", "n_rejected_one_class_draws": 0})
+
+
+def test_bca_stratified_weights_emits_warning():
+    """Evaluating bca_95 on class-stratified cluster weights must emit an explicit UserWarning."""
+    import warnings
+
+    from generate_cluster_weights import generate_shared_weights
+
+    decl, recs, _, order, _ = make_fixture()
+    decl["interval"] = "bca_95"
+    decl["expected_draws"] = 40
+    decl["min_valid_draws"] = 40
+    w_strat, _ = generate_shared_weights(
+        recs, decl["direction"], draws=40, seed=20261214, stratified=True
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        evaluate_full(decl, recs, w_strat, order)
+    assert any(
+        issubclass(w.category, UserWarning) and "class-stratified" in str(w.message)
+        for w in caught
+    )

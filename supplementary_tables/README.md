@@ -30,7 +30,7 @@ This directory contains all 4 Main Tables and 44 Supplementary Tables referenced
 - `Supplementary_Table_S14c_Nielsen_66repeat_V1_vs_V2.csv`
 - `Supplementary_Table_S14d_Nielsen_CminusV1_and_country_interaction.csv`
 - `Supplementary_Table_S14e_NielsenESP_target_six_objects_2000.csv`
-- `Supplementary_Table_S15a_exact_rational_adversarial_fixture.csv`
+- `Supplementary_Table_S15a_exact_rational_tie_benchmark.csv`
 - `Supplementary_Table_S15b_extended_simulation_R1_R4_pct_vs_bca.csv`
 - `Supplementary_Table_S16a_all16_scopes_dual_path_decomposition_2000.csv`
 - `Supplementary_Table_S16b_all16_scopes_four_pr_metrics_2000.csv`

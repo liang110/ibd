@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import importlib.resources
 import json
+import warnings
 from fractions import Fraction
 from pathlib import Path
 
@@ -732,6 +733,18 @@ def evaluate_full(
     pid_list = ref_people["bootstrap_cluster"].tolist()
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
     pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
+
+    if declaration["interval"] == "bca_95" and pw_all.shape[0] > 10:
+        boot_pos_counts = pw_all[1:] @ py.astype(np.float64)
+        obs_pos = float((py == 1).sum())
+        if np.all(np.abs(boot_pos_counts - obs_pos) < 1e-9):
+            warnings.warn(
+                "bca_95 uses unstratified leave-one-participant-out jackknife acceleration; "
+                "supplied cluster weights appear class-stratified (constant positive-class count across all replicates). "
+                "Consider percentile_95 for strictly matched class-stratified inference.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     # Complete-target prevalences for specimen-weighted (A, B) vs participant-weighted (C, D, E, E_B) objects
     pi_specimen = float(ref_samples["outcome_ibd"].mean())
