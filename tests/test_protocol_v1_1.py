@@ -676,3 +676,15 @@ def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
     assert models[in_leader[0]] == "Alpha"
     assert models[in_leader[1]] == "Beta"
     assert abs(plug_vals[1] - plug_vals[0]) <= NEAR_ZERO_TOL
+
+
+def test_weights_manifest_missing_sha256_fails_closed(tmp_path: Path):
+    """Explicit --weights-manifest lacking a non-empty sha256 digest must fail closed under Rule 7b."""
+    from score_declaration_v1_1 import _verify_weights_manifest
+
+    w_file = tmp_path / "weights.csv"
+    w_file.write_text("direction,replicate,bootstrap_cluster,weight\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Rule 7b"):
+        _verify_weights_manifest(w_file, {"n_rejected_one_class_draws": 0})
+    with pytest.raises(ValueError, match="Rule 7b"):
+        _verify_weights_manifest(w_file, {"sha256": "", "n_rejected_one_class_draws": 0})

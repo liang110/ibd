@@ -47,7 +47,8 @@ python generate_cluster_weights.py \
   --direction DemoSrc_to_DemoTarget \
   --draws 200 \
   --seed 20261212 \
-  --output examples/minimal_demo/weights.csv
+  --output examples/minimal_demo/weights.csv \
+  --manifest examples/minimal_demo/weights_manifest.json
 
 # Steps 2–3: Run Rules 1–7b fail-closed pre-scoring validation + SHA-256 manifest verification
 python score_declaration_v1_1.py \
@@ -91,7 +92,7 @@ Rscript export_siamcat_to_schema_v1_1.R \
 - `export_siamcat_to_schema_v1_1.R`: Fail-closed R export script for `SIAMCAT 2.14.0` external prediction matrices.
 - `example_declaration_v1_1.json` / `example_multimodel_declaration_v1_1.json`: Single-model and multi-model Schema 1.1 declaration templates.
 - `examples/minimal_demo/`: Self-contained synthetic multi-visit demo with expected reference outputs.
-- `supplementary_tables/`: Complete set of 4 Main Tables and 41 Supplementary Tables (CSV) supporting all manuscript claims.
+- `supplementary_tables/`: Complete set of 4 Main Tables and 44 Supplementary Tables (CSV) supporting all manuscript claims (including 84-cell 7-metric exact-rational verification `S15a`, bilinear `E - A` decomposition and `E5002` leave-one-out sensitivity `S12g`, Visit-1 versus averaging decomposition `S12h`, and `within_days_k` calendar windows `S12i`).
 - `tests/test_protocol_v1_1.py`: Automated verification suite covering exact-rational dyadic and non-dyadic $R=3$ parity, `AP_std(0.5)` prevalence invariance, `brier_skill_score`, single-visit cohort identity (`A = E = C`, `B = E_B = D`), `R = 1` collapse, `within_days_k` window-aligned & stratified weights, `bca_95` minority-class guard, permutation-invariant multi-model ranking + top-2 margin CIs + `Delta_DID`, all fail-closed Rules 1–7b, leading-zero ID preservation, SHA-256 manifest checks, and CLI end-to-end execution.
 - `src/ibd_microbiome_framework/` & `scripts/`: Upstream CLR compositional preprocessing (`CLR -> StandardScaler -> mutual_info_classif`), participant-grouped cross-cohort benchmark training, and reproducibility utilities. Cohort matrices and restricted metadata must be obtained under the original providers' access terms (HMP2/IBDMDB, Franzosa/PRISM, NielsenHB_2014).
 

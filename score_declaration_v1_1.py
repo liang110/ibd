@@ -466,12 +466,13 @@ def validate_weights_and_extract(
 
 def _verify_weights_manifest(weights_path: Path, manifest: dict) -> int:
     expected_sha = manifest.get("sha256")
-    if expected_sha is not None:
-        actual_sha = sha256_file(weights_path)
-        if str(actual_sha).lower() != str(expected_sha).lower():
-            raise ValueError(
-                f"Weights CSV SHA-256 mismatch against manifest ({actual_sha} != {expected_sha}) (Rule 7b)"
-            )
+    if not isinstance(expected_sha, str) or not expected_sha.strip():
+        raise ValueError("Weights manifest is missing required non-empty 'sha256' digest (Rule 7b)")
+    actual_sha = sha256_file(weights_path)
+    if str(actual_sha).lower() != expected_sha.strip().lower():
+        raise ValueError(
+            f"Weights CSV SHA-256 mismatch against manifest ({actual_sha} != {expected_sha}) (Rule 7b)"
+        )
     return int(manifest.get("n_rejected_one_class_draws", 0))
 
 

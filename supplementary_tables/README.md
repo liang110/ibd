@@ -1,6 +1,6 @@
 # Publication Result Tables (Schema 1.1)
 
-This directory contains all 4 Main Tables and 41 Supplementary Tables referenced in the manuscript and Supplementary Materials.
+This directory contains all 4 Main Tables and 44 Supplementary Tables referenced in the manuscript and Supplementary Data.
 
 ## Main Tables
 
@@ -19,6 +19,9 @@ This directory contains all 4 Main Tables and 41 Supplementary Tables referenced
 - `Supplementary_Table_S12d_HMP2_full105_vs_full130_EA_CE.csv`
 - `Supplementary_Table_S12e_HMP2_24excluded_vs_79matched_ibd_scores.csv`
 - `Supplementary_Table_S12f_HMP2_activity_stratified_C_minus_E.csv`
+- `Supplementary_Table_S12g_HMP2_EA_bilinear_and_leaveoneout_E5002.csv`
+- `Supplementary_Table_S12h_HMP2_visit_vs_avg_decomposition.csv`
+- `Supplementary_Table_S12i_HMP2_within_days_k_windows.csv`
 - `Supplementary_Table_S13a_all13_directions_leader_changes_2000.csv`
 - `Supplementary_Table_S13b_all13_directions_prespecified_pairs_2000.csv`
 - `Supplementary_Table_S13c_run_diversity_all_models.csv`
