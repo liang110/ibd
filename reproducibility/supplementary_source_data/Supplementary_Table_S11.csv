@@ -1,7 +1,0 @@
-Protocol claim,Required input,Exact output,Evidence location,Applicable boundary,Reproducibility entry point
-Declared post-fit target,Prediction registry plus scoring declaration,"A–E scores, paired contrasts and validator status","Figure 1; Tables 2, S2",Binary participant-consistent endpoint; order/time when requested,Reader and minimum input specification
-A–D estimands,"Run, specimen, participant, label and probability fields","Specimen- and participant-level AUROC, AP and Brier outputs",Equations 1–10; Table 3,A/B are specimen-level; C/D are participant-level,Registered replay
-A→E→C decomposition,Participant weights and repeated specimens,"E−A, C−E and C−A contrasts",Figure 3; Table S5,Diagnostic path within the declared target,Registered replay
-Fail-closed validation,"Keys, labels, probabilities, coverage, order and assessment time",Seven incompatible declarations rejected before scoring,Tables S8 and S10,Each rejection rule is tied to a required field,Validation fixtures
-Workflow compatibility,Native SIAMCAT prediction columns plus participant and order metadata,Native A/B reproduction and C/D eligibility calculations,Results; Table S8,Native predictions are a separate upstream registry,SIAMCAT export adapter
-Observed-design audit,Repeated Nielsen specimens and country labels,Pair contributions and sampling composition,Figure 5d–e; Table S6,Descriptive audit within the observed cohort design,Figure5de.csv and source tables

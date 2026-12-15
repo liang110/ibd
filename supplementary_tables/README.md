@@ -1,6 +1,6 @@
 # Publication Result Tables (Schema 1.1)
 
-This directory contains all 4 Main Tables and 44 Supplementary Tables referenced in the manuscript and Supplementary Data.
+This directory contains all 4 Main Tables and 44 Supplementary Tables (21 numbered groups S1–S21) referenced in the manuscript and Supplementary Data.
 
 ## Main Tables
 
@@ -9,8 +9,18 @@ This directory contains all 4 Main Tables and 44 Supplementary Tables referenced
 - `Main_Table_3_ibd_cohorts_and_baseline_ap.csv`
 - `Main_Table_4_worked_example_six_objects_2000.csv`
 
-## Supplementary Tables
+## Supplementary Tables (S1–S21)
 
+- `Supplementary_Table_S1_upstream_grids_and_environments.csv`
+- `Supplementary_Table_S2a_cohorts_and_hmp2_curation.csv`
+- `Supplementary_Table_S2b_126_shared_taxa_coordinates.csv`
+- `Supplementary_Table_S3_schema_v1_1_and_7_failclosed_rules.csv`
+- `Supplementary_Table_S4_matched_six_directions_six_objects_2000.csv`
+- `Supplementary_Table_S5_nielsen_windows_and_pair_strata.csv`
+- `Supplementary_Table_S6_contract_mass_and_prism_internal.csv`
+- `Supplementary_Table_S7_paired_brier_model_contrasts_2000.csv`
+- `Supplementary_Table_S8_native_siamcat_benchmark_and_bridge.csv`
+- `Supplementary_Table_S9_semisynthetic_and_leakage_controls.csv`
 - `Supplementary_Table_S10_independent_verification_and_rejections.csv`
 - `Supplementary_Table_S11_scope_and_claim_boundaries.csv`
 - `Supplementary_Table_S12a_HMP2_full1584_six_objects_and_contrasts.csv`
@@ -42,16 +52,6 @@ This directory contains all 4 Main Tables and 44 Supplementary Tables referenced
 - `Supplementary_Table_S19b_stratified_retained_mass_and_excluded_taxa.csv`
 - `Supplementary_Table_S19c_other_taxa_127_closure_sensitivity_2000.csv`
 - `Supplementary_Table_S19d_other_taxa_127_extended_HMP2full_NielsenESP_2000.csv`
-- `Supplementary_Table_S1_upstream_grids_and_environments.csv`
 - `Supplementary_Table_S20_nielsen_66repeat_l2_weights_and_driver_taxa.csv`
 - `Supplementary_Table_S21a_upstream_three_asymmetry_sensitivity_2000.csv`
 - `Supplementary_Table_S21b_balanced_xgboost_scale_pos_weight_2000.csv`
-- `Supplementary_Table_S2a_cohorts_and_hmp2_curation.csv`
-- `Supplementary_Table_S2b_126_shared_taxa_coordinates.csv`
-- `Supplementary_Table_S3_schema_v1_1_and_7_failclosed_rules.csv`
-- `Supplementary_Table_S4_matched_six_directions_six_objects_2000.csv`
-- `Supplementary_Table_S5_nielsen_windows_and_pair_strata.csv`
-- `Supplementary_Table_S6_contract_mass_and_prism_internal.csv`
-- `Supplementary_Table_S7_paired_brier_model_contrasts_2000.csv`
-- `Supplementary_Table_S8_native_siamcat_benchmark_and_bridge.csv`
-- `Supplementary_Table_S9_semisynthetic_and_leakage_controls.csv`

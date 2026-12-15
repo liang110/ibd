@@ -21,13 +21,7 @@ data/private/
 *.svg
 *.log
 
-# Keep the small reader interface and manuscript result tables.
-!reproducibility/
-!reproducibility/**/
-!reproducibility/examples/custom_panel/**/*.csv
-!reproducibility/publication/**/*.csv
-!reproducibility/supplementary_source_data/**/*.csv
-!reproducibility/validation/contract_fixture/*.csv
+# Keep the minimal demo and manuscript result tables.
 !supplementary_tables/
 !supplementary_tables/*.csv
 !examples/minimal_demo/

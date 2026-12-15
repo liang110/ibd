@@ -1,8 +1,10 @@
-Tool_or_Framework,Primary_Role,Equal_Participant_Weighting_and_Decomposition,Ordered_Eligibility_and_Run_Semantics,Shared_Cluster_Inference_and_PR_Metrics,Validation_and_Tie_Handling
-SIAMCAT [14],R microbiome ML toolbox,Specimen-level default; no decomposition,External subsetting; pre-averaged CV,Not built-in; interpolated PR-AUC,External (fail-closed R export bridge provided here)
-xMarkerFinder [15],Cross-cohort biomarker workflow,Specimen-level; no decomposition,Not built-in; single output,Not built-in; raw PR-AUC,Not built-in
-CAMPP [16],Continuous metagenomic phenotype benchmark,Upstream model benchmarking; no dual-path decomposition,Standardized dataset evaluation; no longitudinal eligibility windows,Cross-model leaderboard; ROC AUC focus,Upstream benchmark harness (complementary to post-fit layer)
-"pROC / PRROC [27, 28]",R ROC and PR curve libraries,Manual weights; no decomposition,Out of scope,Single-curve DeLong/stratified; interpolated PR-AUC,Not built-in
-scikit-learn [29],Python ML metrics library,Manual weights; manual scripting,Manual scripting; out of scope,Manual scripting; raw AP,Binary64 means can break exact ties
-"Cluster & PR theory [9-13, 30, 31]",Foundational statistical estimators,"Origin of 1/(U*n_j) weighting [9, 11]; single path",Out of scope,Cluster bootstrap [13]; calibrated AP [30] & AUPRG [31],Non-executable theory
-Proposed protocol (Schema 1.1),Model-agnostic post-fit evaluation protocol,"Native E, E_B, C, D; exact A->E->C & B->E_B->D; Eq. (7)",Visit-count & k-day windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking, Delta_DID, AP_std(0.5)","Declarative contract, 7 fail-closed rules, exact-rational aggregation, R bridge"
+Tool_or_Framework,Primary_Scope,Weighting_and_Decomposition,Eligibility_and_Run_Semantics,Inference_and_PR_Metrics,Reproducible_Contract
+SIAMCAT [14],R microbiome ML toolbox,Specimen-level cross-study evaluation,External subsetting; pre-averaged CV,Cross-validation curves; interpolated PR-AUC,Native R modeling workflow (export bridge supplied here)
+xMarkerFinder [15],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,End-to-end upstream biomarker pipeline
+MMUPHin [16],Microbiome batch adjustment & meta-analysis,Study-level heterogeneity & structure discovery,Upstream cross-cohort harmonization,Meta-analytic effect & cluster inference,R/Bioconductor meta-analysis package
+CAMPP [17],Continuous metagenomic benchmark,Cross-method leaderboard comparison,Standardized benchmark splits,Multi-cohort ROC AUC tracking,Continuous upstream evaluation harness
+pROC [29],R ROC curve analysis,Single-curve ROC calculation,Supplied score vectors,DeLong & stratified ROC intervals,Curve-level statistical library
+PRROC [30-31],R weighted PR and ROC curves,Manual observation weights,Supplied score vectors,Interpolated weighted PR-AUC,Curve-level statistical library
+scikit-learn [32],Python ML metrics library,Manual sample weights,Supplied score arrays,Non-interpolated weighted AP primitives,General-purpose metric primitives
+"Cluster & PR theory [9-13, 33-34]",Statistical estimation foundations,"Inverse-cluster weighting 1/(U*n_j) [9, 10, 13]",Marginal estimand theory,"Cluster bootstrap [12]; reference-prevalence AP [33, 34]",Mathematical estimation foundations
+Proposed protocol (Schema 1.1),Model-agnostic post-fit evaluation,"Native E, E_B, C, D; dual-path A->E->C & B->E_B->D; Eq. (7)",Visit-count & k-day windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking, Delta_DID, AP_std(0.5)","Declarative schema, 7 validation checks, exact-rational averaging, R bridge"

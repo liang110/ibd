@@ -1,6 +1,0 @@
-Evidence,Input,Output,Interpretation
-Reader summary,Public reader fixture,45 A–D/E scores and 63 paired contrasts,Absolute tolerance 1 × 10⁻¹²; maximum discrepancy 2.22 × 10⁻¹⁶
-Public reader fixture,Four-participant prediction panel with ordered specimens and weights,"A–D scores, diagnostic E score and paired contrasts",Runnable interface example
-Invalid declarations,Missing order; duplicate keys; conflicting labels; incomplete coverage; invalid probabilities; incompatible eligibility (7 fixtures),7/7 rejected before scoring,Fail-closed validator
-Franzosa→HMP2 worked example,"3,850 probabilities from ten fits on 385 specimens",A 0.6352; B 0.7288; C 0.6535; D 0.7498,Independent implementation agreement
-Native SIAMCAT exports,Ten specimen-level prediction columns,A 0.736230; B 0.739940,Workflow-compatibility control

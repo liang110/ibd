@@ -10,8 +10,8 @@ Given supplied specimen-level prediction probabilities from any upstream classif
 - **Run-ensembled path**: `B` (equal-specimen probability ensemble) → `E_B` (equal-participant ensembled specimen reweighting) → `D` (equal-participant ensembled average), yielding `D - B = (E_B - B) + (D - E_B)`.
 
 Key software capabilities:
-- **Machine-readable JSON contract**: `scoring_declaration_v1_1.schema.json` (Draft 2020-12) covering `label_policy = "constant_within_participant"`, explicit `upstream_run_semantics`, ordered eligibility windows (`all_retained`, `earliest_retained`, `first_two_retained`, `first_three_retained`, `within_days_k`), seven declared metrics (`roc_auc`, `average_precision`, `ap_minus_prevalence`, `ap_skill_normalized`, `ap_std_05`, `brier`, `brier_skill_score`) with emitted `weighted_prevalence` and `constant_brier_baseline` columns, and shared participant-cluster bootstrap intervals (`percentile_95`, `bca_95`).
-- **Seven fail-closed pre-scoring rules (Rules 1–7b)**: `--validate-only` checks primary key uniqueness, within-participant label constancy and binary integrality, finite `[0, 1]` probabilities (no clipping), complete run × specimen coverage and integer run identifiers, contiguous specimen ordering and cross-table participant linkage (validated whenever `--order` is supplied), schema compliance, shared multiplicity matrix alignment (`sum = U`), optional `--weights-manifest` SHA-256 verification, and minimum valid two-class draws.
+- **Machine-readable JSON contract**: `scoring_declaration_v1_1.schema.json` (Draft 2020-12) covering `label_policy = "constant_within_participant"`, explicit `upstream_run_semantics`, ordered eligibility windows (`all_retained`, `earliest_retained`, `first_two_retained`, `first_three_retained`, `within_days_k`), seven native CLI metrics (`roc_auc`, `average_precision`, `ap_minus_prevalence`, `ap_skill_normalized`, `ap_std_05`, `brier`, `brier_skill_score`) with emitted `weighted_prevalence` and `constant_brier_baseline` columns (companion calibration slope and intercept diagnostics in `Table S19a` are computed externally), and shared participant-cluster bootstrap intervals (`percentile_95`, `bca_95`).
+- **Seven fail-closed pre-scoring rules (Rules 1–7)**: `--validate-only` checks primary key uniqueness, within-participant label constancy and binary integrality, finite `[0, 1]` probabilities (no clipping), complete run × specimen coverage and integer run identifiers, contiguous specimen ordering and cross-table participant linkage (validated whenever `--order` is supplied), schema compliance, and shared multiplicity matrix alignment (`sum = U`), multi-model panel alignment, optional `--weights-manifest` SHA-256 verification, and minimum valid two-class draws.
 - **Exact-rational probability aggregation & permutation-invariant tie-aware ranking**: `score_declaration_v1_1.py` performs each probability averaging step in exact rational arithmetic (`fractions.Fraction`) before rounding once to IEEE-754 `binary64`, with half-credit AUROC, tie-grouped step-integral AP / `AP_std(0.5)`, permutation-invariant multi-model leader sets at tolerance `1e-12`, plug-in top-1 minus top-2 margin 95% CIs, and paired difference-in-differences (`Delta_DID`) rule-by-model contrasts.
 - **Native R `SIAMCAT 2.14.0` fail-closed export**: `export_siamcat_to_schema_v1_1.R` preserves character IDs (including leading zeros), validates ID uniqueness, exact metadata alignment, binary participant-constant labels, `[0, 1]` probabilities, and contiguous visit order before writing safely quoted Schema 1.1 CSVs.
 
@@ -50,7 +50,7 @@ python generate_cluster_weights.py \
   --output examples/minimal_demo/weights.csv \
   --manifest examples/minimal_demo/weights_manifest.json
 
-# Steps 2–3: Run Rules 1–7b fail-closed pre-scoring validation + SHA-256 manifest verification
+# Steps 2–3: Run Rules 1–7 fail-closed pre-scoring validation + SHA-256 manifest verification
 python score_declaration_v1_1.py \
   --validate-only \
   --declaration examples/minimal_demo/declaration_multi.json \
@@ -75,7 +75,7 @@ Reference outputs (`expected_scores.csv`, `expected_contrasts.csv`, `expected_ra
 
 ## Native R `SIAMCAT 2.14.0` Interoperability
 
-Export predictions from a fitted external `SIAMCAT` object into Schema 1.1 long-format CSVs (fail-closed on duplicate or unmatched `sample_id` values by default; pass `--allow-subset` only to log an explicit subsetting step):
+Export predictions from a fitted external `SIAMCAT` object into Schema 1.1 long-format CSVs (fail-closed on duplicate or unmatched `sample_id` values by default; pass `--allow-subset` only to log an explicit subsetting step; upstream `pred_matrix` probabilities must correspond to the declared positive class `outcome_ibd = 1`):
 
 ```bash
 Rscript export_siamcat_to_schema_v1_1.R \
@@ -93,7 +93,7 @@ Rscript export_siamcat_to_schema_v1_1.R \
 - `example_declaration_v1_1.json` / `example_multimodel_declaration_v1_1.json`: Single-model and multi-model Schema 1.1 declaration templates.
 - `examples/minimal_demo/`: Self-contained synthetic multi-visit demo with expected reference outputs.
 - `supplementary_tables/`: Complete set of 4 Main Tables and 44 Supplementary Tables (CSV) supporting all manuscript claims (including 84-cell 7-metric exact-rational verification `S15a`, bilinear `E - A` decomposition and `E5002` leave-one-out sensitivity `S12g`, Visit-1 versus averaging decomposition `S12h`, and `within_days_k` calendar windows `S12i`).
-- `tests/test_protocol_v1_1.py`: Automated verification suite (14 suites) covering exact-rational dyadic and non-dyadic $R=3$ parity, `AP_std(0.5)` prevalence invariance, `brier_skill_score`, single-visit cohort identity (`A = E = C`, `B = E_B = D`), `R = 1` collapse, `within_days_k` window-aligned & stratified weights, `bca_95` minority-class guard and stratified-weight warning, permutation-invariant multi-model ranking + top-2 margin CIs + `Delta_DID`, all fail-closed Rules 1–7b, leading-zero ID preservation, mandatory SHA-256 manifest checks, and CLI end-to-end execution.
+- `tests/test_protocol_v1_1.py`: Automated verification suite covering exact-rational dyadic and non-dyadic $R=3$ parity, `AP_std(0.5)` prevalence invariance, `brier_skill_score`, single-visit cohort identity (`A = E = C`, `B = E_B = D`), `R = 1` collapse, `within_days_k` window-aligned & stratified weights, `bca_95` minority-class guard and stratified-weight warning, permutation-invariant multi-model ranking + top-2 margin CIs + `Delta_DID`, all fail-closed Rules 1–7 (including multi-model specimen/participant/label equality), leading-zero ID preservation, mandatory SHA-256 manifest checks, and CLI end-to-end execution.
 - `src/ibd_microbiome_framework/` & `scripts/`: Upstream CLR compositional preprocessing (`CLR -> StandardScaler -> mutual_info_classif`), participant-grouped cross-cohort benchmark training, and reproducibility utilities. Cohort matrices and restricted metadata must be obtained under the original providers' access terms (HMP2/IBDMDB, Franzosa/PRISM, NielsenHB_2014).
 
 ## Automated Verification
