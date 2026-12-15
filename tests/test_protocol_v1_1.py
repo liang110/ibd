@@ -710,3 +710,36 @@ def test_bca_stratified_weights_emits_warning():
         issubclass(w.category, UserWarning) and "class-stratified" in str(w.message)
         for w in caught
     )
+
+
+def test_multimodel_rejects_specimen_participant_and_label_mismatch():
+    """Multi-model evaluation must fail closed on specimen-ID, participant-ownership, or label mismatches across models."""
+    from score_declaration_v1_1 import validate_inputs
+
+    decl, recs, weights, order, _ = make_fixture()
+    decl_mm = copy.deepcopy(decl)
+    decl_mm.pop("model")
+    decl_mm["models"] = ["M1", "M2"]
+
+    # 1) Specimen-ID mismatch between M1 and M2 (same participants, M2 missing one repeat specimen of u0)
+    recs_drop_spec = recs.loc[~((recs["model"] == "M2") & (recs["sample_id"] == "u0_s2"))].copy()
+    with pytest.raises(ValueError, match="Rule 7a"):
+        validate_inputs(decl_mm, recs_drop_spec, weights, order=None)
+    with pytest.raises(ValueError, match="Rule 7a"):
+        evaluate_full(decl_mm, recs_drop_spec, weights, order=None)
+
+    # 2) Participant-ownership mismatch between M1 and M2 (u0_s1 reassigned to u1 in M2 only)
+    recs_swap_pid = recs.copy()
+    recs_swap_pid.loc[(recs_swap_pid["model"] == "M2") & (recs_swap_pid["sample_id"] == "u0_s1"), "bootstrap_cluster"] = "u1"
+    with pytest.raises(ValueError, match="Rule 7a"):
+        validate_inputs(decl_mm, recs_swap_pid, weights, order=None)
+    with pytest.raises(ValueError, match="Rule 7a"):
+        evaluate_full(decl_mm, recs_swap_pid, weights, order=None)
+
+    # 3) Participant label mismatch between M1 and M2 (all u0 specimens flipped to 0 in M2 only)
+    recs_flip_lbl = recs.copy()
+    recs_flip_lbl.loc[(recs_flip_lbl["model"] == "M2") & (recs_flip_lbl["bootstrap_cluster"] == "u0"), "outcome_ibd"] = 0
+    with pytest.raises(ValueError, match="Rule 7a"):
+        validate_inputs(decl_mm, recs_flip_lbl, weights, order=None)
+    with pytest.raises(ValueError, match="Rule 7a"):
+        evaluate_full(decl_mm, recs_flip_lbl, weights, order=None)
