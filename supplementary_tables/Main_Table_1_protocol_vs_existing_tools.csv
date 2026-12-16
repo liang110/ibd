@@ -1,10 +1,11 @@
-Tool_or_Framework,Primary_Scope,Weighting_and_Decomposition,Eligibility_and_Run_Semantics,Inference_and_PR_Metrics,Reproducible_Contract
-SIAMCAT [14],R microbiome ML toolbox,Specimen-level cross-study evaluation,External subsetting; pre-averaged CV,Cross-validation curves; interpolated PR-AUC,Native R modeling workflow (export bridge supplied here)
-xMarkerFinder [15],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,End-to-end upstream biomarker pipeline
-MMUPHin [16],Microbiome batch adjustment & meta-analysis,Study-level heterogeneity & structure discovery,Upstream cross-cohort harmonization,Meta-analytic effect & cluster inference,R/Bioconductor meta-analysis package
-CAMPP [17],Continuous metagenomic benchmark,Cross-method leaderboard comparison,Standardized benchmark splits,Multi-cohort ROC AUC tracking,Continuous upstream evaluation harness
-pROC [22],R ROC curve analysis,Single-curve ROC calculation,Supplied score vectors,DeLong & stratified ROC intervals,Curve-level statistical library
-PRROC [23-24],R weighted PR and ROC curves,Manual observation weights,Supplied score vectors,Interpolated weighted PR-AUC,Curve-level statistical library
-scikit-learn [25],Python ML metrics library,Manual sample weights,Supplied score arrays,Non-interpolated weighted AP primitives,General-purpose metric primitives
-"Cluster & PR theory [9-13, 26-27]",Statistical estimation foundations,"Inverse-cluster weighting 1/(U*n_j) [9, 10, 13]",Marginal estimand theory,"Cluster bootstrap [12]; reference-prevalence AP [26, 27]",Mathematical estimation foundations
-Proposed framework (Schema 1.1),Model-agnostic post-fit evaluation,"Native E, E_B, C, D; dual-path A->E->C & B->E_B->D; Eq. (7)",Visit-count & k-day windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking, Delta_DID, AP_std(0.5)","Declarative schema, 7 validation checks, exact-rational averaging, R bridge"
+Tool_or_Framework,Primary_Scope,Weighting_and_Decomposition,Eligibility_and_Run_Semantics,Inference_and_PR_Metrics,Reproducible_Protocol
+SIAMCAT [15],R microbiome ML toolbox,Specimen-level cross-study evaluation,External subsetting; pre-averaged CV,Cross-validation curves; interpolated PR-AUC,Native R modeling workflow (export bridge supplied here)
+xMarkerFinder [16],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,End-to-end upstream biomarker pipeline
+MMUPHin [17],Microbiome batch adjustment & meta-analysis,Study-level heterogeneity & structure discovery,Upstream cross-cohort harmonization,Meta-analytic effect & cluster inference,R/Bioconductor meta-analysis package
+"DEBIAS-M / BRIDGE-KO [18, 19]",Processing-bias correction & auditable transfer learning,Upstream domain adaptation and feature audit,Cross-study training transfer,Generalization and negative-transfer audit,Upstream transfer-learning frameworks
+CAMPP [20],Continuous metagenomic benchmark,Cross-method leaderboard comparison,Standardized benchmark splits,Multi-cohort ROC AUC tracking,Continuous upstream evaluation harness
+pROC [25],R ROC curve analysis,Single-curve ROC calculation,Supplied score vectors,DeLong & stratified ROC intervals,Curve-level statistical library
+"PRROC [26, 27]",R weighted PR and ROC curves,Manual observation weights,Supplied score vectors,Interpolated weighted PR-AUC,Curve-level statistical library
+scikit-learn [28],Python ML metrics library,Manual sample weights,Supplied score arrays,Non-interpolated weighted AP primitives,General-purpose metric primitives
+"Cluster & PR theory [10-14, 29, 30]",Statistical estimation foundations,"Inverse-cluster weighting 1/(U*n_j) [10, 11, 14]",Marginal estimand theory,"Cluster bootstrap [13]; reference-prevalence AP [29, 30]",Mathematical estimation foundations
+Proposed framework (Schema 1.1),Model-agnostic post-fit evaluation,"Native E, E_B, C, D; dual-path A->E->C & B->E_B->D; Eq. (7)",Visit-count & k-day windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking, Delta_DID, AP_std(0.5)","Declarative schema, 7 validation rules, exact-rational averaging, R bridge"
