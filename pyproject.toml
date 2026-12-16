@@ -22,6 +22,7 @@ third-cohort = ["rdata>=1.0", "xarray>=2024.1"]
 dev = ["pytest>=8.0", "ruff>=0.5"]
 
 [project.scripts]
+estiscore = "score_declaration_v1_1:main"
 score-declaration-v1-1 = "score_declaration_v1_1:main"
 generate-cluster-weights = "generate_cluster_weights:main"
 

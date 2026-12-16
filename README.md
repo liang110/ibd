@@ -1,6 +1,6 @@
-# A Declarative Framework for Estimand-Aware Evaluation of Cross-Cohort Microbiome Prediction with Repeated Sampling (Schema 1.1)
+# EstiScore: A Declarative Framework for Estimand-Aware Evaluation of Cross-Cohort Microbiome Prediction with Repeated Sampling (Schema 1.1)
 
-This repository provides the reference implementation of the **Schema 1.1 declarative post-fit evaluation framework** for repeated-sample cross-cohort microbiome predictions with participant-constant binary outcomes (accepting disease-agnostic input columns `y_true`/`outcome`, `y_prob`, `participant_id`, `run_id` alongside the IBD benchmark defaults), together with the representative multi-cohort IBD testbed source code and complete publication result tables.
+This repository provides the reference implementation of **EstiScore** (**Schema 1.1 declarative post-fit evaluation framework**) for repeated-sample cross-cohort microbiome predictions with participant-constant binary outcomes (accepting disease-agnostic input columns `y_true`/`outcome`, `y_prob`, `participant_id`, `run_id` alongside the IBD benchmark defaults), together with the representative multi-cohort IBD testbed source code and complete publication result tables.
 
 ## Protocol Overview
 
