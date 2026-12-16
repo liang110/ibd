@@ -121,7 +121,10 @@ def generate_shared_weights(
 ) -> tuple[pd.DataFrame, dict]:
     """Generate `draws` valid two-class participant multiplicity draws for `direction`."""
     df = predictions.copy()
-    aliases = {"participant_id": "bootstrap_cluster", "y_true": "outcome_ibd"}
+    outcome_cols = [c for c in ("outcome_ibd", "y_true", "outcome") if c in df.columns]
+    if len(outcome_cols) > 1:
+        raise ValueError("Multiple binary outcome column aliases appear in predictions table (Rule 1)")
+    aliases = {"participant_id": "bootstrap_cluster", "y_true": "outcome_ibd", "outcome": "outcome_ibd"}
     for old, new in aliases.items():
         if old in df.columns and new not in df.columns:
             df = df.rename(columns={old: new})

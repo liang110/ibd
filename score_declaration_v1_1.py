@@ -228,10 +228,14 @@ def read_table(path: Path) -> pd.DataFrame:
         keep_default_na=False,
         dtype={c: "str" for c in cols if c in id_fields},
     )
+    outcome_cols = [c for c in ("outcome_ibd", "y_true", "outcome") if c in cols]
+    if len(outcome_cols) > 1:
+        raise ValueError("Multiple binary outcome column aliases appear in the same table (Rule 1)")
     aliases = {
         "run_id": "split",
         "participant_id": "bootstrap_cluster",
         "y_true": "outcome_ibd",
+        "outcome": "outcome_ibd",
         "y_prob": "probability",
         "replicate_id": "replicate",
         "multiplicity": "weight",

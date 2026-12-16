@@ -7,7 +7,7 @@
 #     PRISM_to_HMP2_matched siamcat_lasso out_predictions.csv out_order.csv [--allow-subset]
 #
 # Required columns in target_metadata.csv:
-#   sample_id, participant_id, outcome_ibd (0/1), retained_order (1..n_j)
+#   sample_id, participant_id, binary outcome column (y_true, outcome, or outcome_ibd; 0/1), retained_order (1..n_j)
 # Optional column for calendar windows:
 #   days_since_enrollment (numeric >= 0)
 #
@@ -44,6 +44,15 @@ direction <- pos_args[3]
 model_id  <- pos_args[4]
 out_preds <- pos_args[5]
 out_order <- pos_args[6]
+
+# Normalize generic binary outcome column aliases (y_true / outcome / outcome_ibd)
+outcome_cols <- intersect(c("outcome_ibd", "y_true", "outcome"), colnames(meta))
+if (length(outcome_cols) > 1) {
+  stop("Multiple binary outcome column aliases detected in target_metadata.csv (Rule 1)")
+}
+if (length(outcome_cols) == 1 && outcome_cols[1] != "outcome_ibd") {
+  meta$outcome_ibd <- meta[[outcome_cols[1]]]
+}
 
 # Validate required metadata columns
 req_cols <- c("sample_id", "participant_id", "outcome_ibd", "retained_order")

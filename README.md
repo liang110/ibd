@@ -1,6 +1,6 @@
-# Declarative Post-Fit Scoring Protocol for Repeated-Sample Microbiome Predictions (Schema 1.1)
+# Declarative Post-Fit Evaluation Framework for Cross-Cohort Microbiome Prediction with Repeated Sampling (Schema 1.1)
 
-This repository provides the reference implementation of the **Schema 1.1 declarative post-fit scoring protocol** for repeated-sample binary prediction benchmarks with participant-constant diagnostic labels, together with the upstream IBD microbiome transfer-benchmark source code and complete publication result tables.
+This repository provides the reference implementation of the **Schema 1.1 declarative post-fit evaluation framework** for repeated-sample cross-cohort microbiome predictions with participant-constant binary outcomes (accepting disease-agnostic input columns `y_true`/`outcome`, `y_prob`, `participant_id`, `run_id` alongside the IBD benchmark defaults), together with the representative multi-cohort IBD testbed source code and complete publication result tables.
 
 ## Protocol Overview
 
@@ -75,7 +75,7 @@ Reference outputs (`expected_scores.csv`, `expected_contrasts.csv`, `expected_ra
 
 ## Native R `SIAMCAT 2.14.0` Interoperability
 
-Export predictions from a fitted external `SIAMCAT` object into Schema 1.1 long-format CSVs (fail-closed on duplicate or unmatched `sample_id` values by default; pass `--allow-subset` only to log an explicit subsetting step; upstream `pred_matrix` probabilities must correspond to the declared positive class `outcome_ibd = 1`):
+Export predictions from a fitted external `SIAMCAT` object into Schema 1.1 long-format CSVs (fail-closed on duplicate or unmatched `sample_id` values by default; accepts `y_true`, `outcome`, or `outcome_ibd` in `target_metadata.csv`; pass `--allow-subset` only to log an explicit subsetting step; upstream `pred_matrix` probabilities must correspond to the declared positive class `1`):
 
 ```bash
 Rscript export_siamcat_to_schema_v1_1.R \

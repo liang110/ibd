@@ -3,8 +3,8 @@ SIAMCAT [14],R microbiome ML toolbox,Specimen-level cross-study evaluation,Exter
 xMarkerFinder [15],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,End-to-end upstream biomarker pipeline
 MMUPHin [16],Microbiome batch adjustment & meta-analysis,Study-level heterogeneity & structure discovery,Upstream cross-cohort harmonization,Meta-analytic effect & cluster inference,R/Bioconductor meta-analysis package
 CAMPP [17],Continuous metagenomic benchmark,Cross-method leaderboard comparison,Standardized benchmark splits,Multi-cohort ROC AUC tracking,Continuous upstream evaluation harness
-pROC [29],R ROC curve analysis,Single-curve ROC calculation,Supplied score vectors,DeLong & stratified ROC intervals,Curve-level statistical library
-PRROC [30-31],R weighted PR and ROC curves,Manual observation weights,Supplied score vectors,Interpolated weighted PR-AUC,Curve-level statistical library
-scikit-learn [32],Python ML metrics library,Manual sample weights,Supplied score arrays,Non-interpolated weighted AP primitives,General-purpose metric primitives
-"Cluster & PR theory [9-13, 33-34]",Statistical estimation foundations,"Inverse-cluster weighting 1/(U*n_j) [9, 10, 13]",Marginal estimand theory,"Cluster bootstrap [12]; reference-prevalence AP [33, 34]",Mathematical estimation foundations
-Proposed protocol (Schema 1.1),Model-agnostic post-fit evaluation,"Native E, E_B, C, D; dual-path A->E->C & B->E_B->D; Eq. (7)",Visit-count & k-day windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking, Delta_DID, AP_std(0.5)","Declarative schema, 7 validation checks, exact-rational averaging, R bridge"
+pROC [22],R ROC curve analysis,Single-curve ROC calculation,Supplied score vectors,DeLong & stratified ROC intervals,Curve-level statistical library
+PRROC [23-24],R weighted PR and ROC curves,Manual observation weights,Supplied score vectors,Interpolated weighted PR-AUC,Curve-level statistical library
+scikit-learn [25],Python ML metrics library,Manual sample weights,Supplied score arrays,Non-interpolated weighted AP primitives,General-purpose metric primitives
+"Cluster & PR theory [9-13, 26-27]",Statistical estimation foundations,"Inverse-cluster weighting 1/(U*n_j) [9, 10, 13]",Marginal estimand theory,"Cluster bootstrap [12]; reference-prevalence AP [26, 27]",Mathematical estimation foundations
+Proposed framework (Schema 1.1),Model-agnostic post-fit evaluation,"Native E, E_B, C, D; dual-path A->E->C & B->E_B->D; Eq. (7)",Visit-count & k-day windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking, Delta_DID, AP_std(0.5)","Declarative schema, 7 validation checks, exact-rational averaging, R bridge"
