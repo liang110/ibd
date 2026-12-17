@@ -1,8 +1,8 @@
 Tool_or_Framework,Primary_Scope,Weighting_and_Decomposition,Eligibility_and_Run_Semantics,Inference_and_PR_Metrics,Reproducible_Protocol
 SIAMCAT [15],R microbiome ML toolbox,Specimen-level cross-study scoring,External subsetting; pre-averaged CV,CV curves; interpolated PR-AUC,Native R modeling workflow (verified export bridge)
-xMarkerFinder [16],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,Upstream biomarker discovery pipeline
+xMarkerFinder [16],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,Upstream biomarker discovery pipeline (structural column mapping)
 MMUPHin [17],Microbiome batch adjustment & meta-analysis,Study-level heterogeneity discovery,Upstream cross-cohort harmonization,Meta-analytic effect & cluster inference,R/Bioconductor meta-analysis package
-"DEBIAS-M / BRIDGE-KO [18, 19]",Processing-bias correction & transfer learning,Upstream domain adaptation,Cross-study training transfer,Generalization and negative-transfer audit,Upstream transfer-learning frameworks
+"DEBIAS-M / BRIDGE-KO [18, 19]",Processing-bias correction & transfer learning,Upstream domain adaptation,Cross-study training transfer,Generalization and negative-transfer audit,Upstream transfer-learning frameworks (BRIDGE-KO structural column mapping)
 CAMPP [20],Continuous metagenomic phenotype benchmark,Standardized cross-method evaluation,Unified benchmark splits & tasks,Multi-cohort ROC/PR benchmarking,Continuous evaluation platform (structural column mapping)
 pROC / PRROC / scikit-learn [25-28],General-purpose ROC/PR & ML libraries,"Optional observation weights (PRROC, scikit-learn)",Supplied single score vectors,DeLong ROC (pROC); interpolated PR-AUC (PRROC); weighted AP/Brier (scikit-learn),Core metric primitives
 "Cluster & PR theory [10-14, 29, 30]",Statistical estimation foundations,"Inverse-cluster weighting 1/[U*n_j] [10, 11, 14]",Marginal estimand theory,Cluster bootstrap [13]; reference-prevalence AP [29]; PR-gain [30],Mathematical estimation foundations
