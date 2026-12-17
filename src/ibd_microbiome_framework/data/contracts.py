@@ -77,7 +77,7 @@ def validate_participant_labels(
     outcome_column: str = "outcome_ibd",
     context: str = "table",
 ) -> None:
-    """Fail closed when a participant is assigned more than one outcome label."""
+    """Raise an error when a participant is assigned more than one outcome label."""
     required = {participant_column, outcome_column}
     missing = required.difference(frame.columns)
     if missing:

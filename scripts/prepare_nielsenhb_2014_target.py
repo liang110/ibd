@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Prepare NielsenHB_2014 only as a locked, source-feature external target."""
+"""Prepare NielsenHB_2014 strictly as a predefined source-feature external target."""
 
 from __future__ import annotations
 

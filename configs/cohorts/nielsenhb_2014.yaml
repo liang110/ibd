@@ -1,5 +1,5 @@
 cohort_id: NielsenHB_2014
-role: locked_external_target_candidate
+role: external_target_cohort
 body_site: stool
 countries: [Denmark, Spain]
 study_design: observational_cross_sectional_with_repeated_samples
@@ -22,6 +22,6 @@ label_policy:
   no_inference_from_sample_id_or_feature_data: true
   retain_unusable_rows_for_audit: true
 integration_policy:
-  target_only_until_contract_locked: true
+  target_only_under_shared_contract: true
   no_target_labels_or_feature_statistics_in_source_model_selection: true
   required_shared_feature_space: HMP2_PRISM_label_free_contract_projection_only

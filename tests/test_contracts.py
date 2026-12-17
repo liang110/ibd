@@ -95,4 +95,4 @@ def test_validate_participant_labels_rejects_conflicts():
         {"participant_id": ["p1", "p1"], "outcome_ibd": [0, 1]}
     )
     with pytest.raises(ValueError, match="Conflicting participant-level labels"):
-        validate_participant_labels(frame, context="fixture")
+        validate_participant_labels(frame, context="test_cohort")

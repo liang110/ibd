@@ -649,7 +649,7 @@ def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
     """Reject missing (replicate, bootstrap_cluster) weight cells and align top-1/top-2 ordering to NEAR_ZERO_TOL."""
     decl, recs, weights, order, _ = make_fixture()
 
-    # Dropping one cell (even with weight=0) from dense weights grid must fail closed under Rule 7
+    # Dropping one cell (even with weight=0) from dense weights grid must halt before scoring under Rule 7
     zero_rows = weights.loc[weights["weight"] == 0]
     assert not zero_rows.empty
     w_missing = weights.drop(index=zero_rows.index[0]).copy()
@@ -679,7 +679,7 @@ def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
 
 
 def test_weights_manifest_missing_sha256_fails_closed(tmp_path: Path):
-    """Explicit --weights-manifest lacking a non-empty sha256 digest must fail closed under Rule 7."""
+    """Explicit --weights-manifest lacking a non-empty sha256 digest must halt before scoring under Rule 7."""
     from estiscore import _verify_weights_manifest
 
     w_file = tmp_path / "weights.csv"
@@ -713,7 +713,7 @@ def test_bca_stratified_weights_emits_warning():
 
 
 def test_multimodel_rejects_specimen_participant_and_label_mismatch():
-    """Multi-model evaluation must fail closed on specimen-ID, participant-ownership, or label mismatches across models."""
+    """Multi-model evaluation must reject specimen-ID, participant-ownership, or label mismatches across models."""
     from estiscore import validate_inputs
 
     decl, recs, weights, order, _ = make_fixture()

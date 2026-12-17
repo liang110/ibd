@@ -3,7 +3,7 @@
 
 This runner intentionally reuses the standard model-family implementation used
 for the four existing directions.  Nielsen is a grouped source because the
-cohort manifest carries participant identifiers; HMP2 and PRISM remain locked
+cohort manifest carries participant identifiers; HMP2 and PRISM remain unchanged
 targets and are never used for model selection or preprocessing.
 """
 

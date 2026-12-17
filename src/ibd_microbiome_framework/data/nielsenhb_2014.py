@@ -169,7 +169,7 @@ def prepare_locked_external_target(
     species_matrix = species_matrix.groupby(level=0, sort=True).sum()
     missing_features = sorted(set(required_features).difference(species_matrix.index))
     if missing_features:
-        raise ValueError(f"NielsenHB_2014 lacks {len(missing_features)} fixed source features")
+        raise ValueError(f"NielsenHB_2014 lacks {len(missing_features)} required source features")
     projected = species_matrix.loc[required_features].copy()
 
     metadata = pd.read_csv(sample_metadata_csv, low_memory=False)

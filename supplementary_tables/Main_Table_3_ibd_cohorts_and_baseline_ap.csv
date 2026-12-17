@@ -1,6 +1,6 @@
 Cohort_Scope,Role,Specimens_Participants,IBD_Ctrl_Specimens,IBD_Ctrl_Participants_CD_UC_Ctrl,Visits_IBD_Ctrl_Mean_Range,Participant_Brier_Baseline_piP,Baseline_AP_Shift
-HMP2-full,Primary longitudinal cohort (MetaPhlAn 3),"1,584 / 130","1,172 / 412",103 / 27 (65 / 38 / 27),11.38 / 15.26 (1-24),0.1646,0.7399 -> 0.7923 (+5.24 pp)
-HMP2-matched,Nested paired-omics inventory subset (MetaPhlAn 3),385 / 105,281 / 104,79 / 26 (49 / 30 / 26),3.56 / 4.00 (1-7),0.1863,0.7299 -> 0.7524 (+2.25 pp)
+HMP2-full,Dense longitudinal regime (MetaPhlAn 3),"1,584 / 130","1,172 / 412",103 / 27 (65 / 38 / 27),11.38 / 15.26 (1-24),0.1646,0.7399 -> 0.7923 (+5.24 pp)
+HMP2-matched,Nested inventory subset (MetaPhlAn 3),385 / 105,281 / 104,79 / 26 (49 / 30 / 26),3.56 / 4.00 (1-7),0.1863,0.7299 -> 0.7524 (+2.25 pp)
 PRISM,Single-visit structural control (MetaPhlAn 2; US 155 + NL 65),220 / 220,164 / 56,164 / 56 (88 / 76 / 56),1.00 / 1.00 (1-1),0.1898,0.7455 -> 0.7455 (0.00 pp)
-Nielsen-ESP,Spain-only primary Nielsen scope (MetaPhlAn 3),219 / 141,148 / 71,82 / 59 (13 / 69 / 59),1.80 / 1.20 (1-2),0.2433,0.6758 -> 0.5816 (-9.42 pp)
-Nielsen-full,Geographically confounded Nielsen scope (+177 single-visit Danish controls; MetaPhlAn 3),396 / 318,148 / 248,82 / 236 (13 / 69 / 236),1.80 / 1.05 (1-2),0.1914,0.3737 -> 0.2579 (-11.59 pp)
+Nielsen-ESP,Low-depth repeat regime (Spain-only; MetaPhlAn 3),219 / 141,148 / 71,82 / 59 (13 / 69 / 59),1.80 / 1.20 (1-2),0.2433,0.6758 -> 0.5816 (-9.42 pp)
+Nielsen-full,Geographically confounded regime (+177 Danish controls; MetaPhlAn 3),396 / 318,148 / 248,82 / 236 (13 / 69 / 236),1.80 / 1.05 (1-2),0.1914,0.3737 -> 0.2579 (-11.59 pp)

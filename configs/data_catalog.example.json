@@ -15,7 +15,7 @@
     }
   },
   "policy": {
-    "contract": "fixed HMP2-PRISM label-free 126-species contract",
+    "contract": "canonical HMP2-PRISM label-free 126-species contract",
     "target_labels_for_fitting": false,
     "target_feature_statistics_for_fitting": false,
     "strict_source_specific_feature_universe": "not_estimated"

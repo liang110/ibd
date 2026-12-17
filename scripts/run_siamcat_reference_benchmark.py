@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Run the native SIAMCAT source-only reference on the locked IBD contract."""
+"""Run the native SIAMCAT source-only reference on the canonical IBD contract."""
 
 from __future__ import annotations
 
@@ -137,7 +137,7 @@ def main() -> None:
     output.mkdir(parents=True, exist_ok=True)
     contract = json.loads((inputs / "siamcat_input_manifest.json").read_text(encoding="utf-8"))
     if contract["shared_features"] != 126:
-        raise ValueError("SIAMCAT reference requires the locked 126-species contract")
+        raise ValueError("SIAMCAT reference requires the canonical 126-species contract")
     config_sha256 = sha256(args.config)
     directions = [
         ("HMP2_to_PRISM", "hmp2", "prism"),
