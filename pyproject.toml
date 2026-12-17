@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ibd-microbiome-transferability-benchmark"
-version = "1.1.0"
-description = "Declarative post-fit scoring protocol (Schema 1.1) and leakage-audited source-to-target IBD microbiome transfer benchmark"
+name = "estiscore"
+version = "1.0.0"
+description = "EstiScore: declarative estimand-aware post-fit evaluation framework for repeated-sample cross-cohort microbiome predictions"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -22,12 +22,11 @@ third-cohort = ["rdata>=1.0", "xarray>=2024.1"]
 dev = ["pytest>=8.0", "ruff>=0.5"]
 
 [project.scripts]
-estiscore = "score_declaration_v1_1:main"
-score-declaration-v1-1 = "score_declaration_v1_1:main"
+estiscore = "estiscore:main"
 generate-cluster-weights = "generate_cluster_weights:main"
 
 [tool.setuptools]
-py-modules = ["score_declaration_v1_1", "generate_cluster_weights"]
+py-modules = ["estiscore", "generate_cluster_weights"]
 packages = [
   "ibd_microbiome_framework",
   "ibd_microbiome_framework.data",
@@ -35,16 +34,16 @@ packages = [
   "ibd_microbiome_framework.harmonization",
   "ibd_microbiome_framework.models",
   "ibd_microbiome_framework.preprocessing",
-  "scoring_protocol_schema",
+  "estiscore_schema",
 ]
 
 [tool.setuptools.package-dir]
 "" = "."
 ibd_microbiome_framework = "src/ibd_microbiome_framework"
-scoring_protocol_schema = "src/scoring_protocol_schema"
+estiscore_schema = "src/estiscore_schema"
 
 [tool.setuptools.package-data]
-scoring_protocol_schema = ["*.json"]
+estiscore_schema = ["*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

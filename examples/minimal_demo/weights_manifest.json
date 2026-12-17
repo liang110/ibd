@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.0",
   "direction": "DemoSrc_to_DemoTarget",
   "eligibility": "all_retained",
   "calendar_window_days": null,

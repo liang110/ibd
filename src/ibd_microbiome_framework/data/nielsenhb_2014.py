@@ -138,7 +138,7 @@ def prepare_locked_external_target(
     source_shared_features_csv: Path,
     output_dir: Path,
 ) -> dict[str, object]:
-    """Create a label-audited Nielsen target using the already frozen source space.
+    """Create a label-audited Nielsen target using the shared source species space.
 
     The 126 species are loaded from a contract created before this target cohort
     is observed.  There is no target-side prevalence filter, feature ranking,

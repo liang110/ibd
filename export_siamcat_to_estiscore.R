@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
-# Fail-closed export of native SIAMCAT 2.14.0 external predictions to Schema 1.1 long-format CSVs.
+# Validated export of native SIAMCAT external predictions to EstiScore long-format CSVs.
 #
 # Usage:
-#   Rscript export_siamcat_to_schema_v1_1.R \
+#   Rscript export_siamcat_to_estiscore.R \
 #     siamcat_external_obj.rds target_metadata.csv \
 #     PRISM_to_HMP2_matched siamcat_lasso out_predictions.csv out_order.csv [--allow-subset]
 #
@@ -11,7 +11,7 @@
 # Optional column for calendar windows:
 #   days_since_enrollment (numeric >= 0)
 #
-# Fail-closed defaults:
+# Pre-export validation defaults:
 # - Preserves character ID columns (including leading zeros) when reading target_metadata.csv
 # - Rejects missing/NA/duplicate sample_id values in either pred_matrix(sc_obj) or target_metadata.csv
 # - Rejects unmatched sample_id values between pred_matrix and metadata unless --allow-subset is passed
@@ -23,7 +23,7 @@ args <- commandArgs(trailingOnly = TRUE)
 allow_subset <- "--allow-subset" %in% args
 pos_args <- args[args != "--allow-subset"]
 if (length(pos_args) < 6) {
-  stop("Usage: Rscript export_siamcat_to_schema_v1_1.R <siamcat.rds> <meta.csv> <direction> <model> <out_preds.csv> <out_order.csv> [--allow-subset]")
+  stop("Usage: Rscript export_siamcat_to_estiscore.R <siamcat.rds> <meta.csv> <direction> <model> <out_preds.csv> <out_order.csv> [--allow-subset]")
 }
 
 suppressPackageStartupMessages({
@@ -85,7 +85,7 @@ if (anyDuplicated(pm_ids) != 0) {
   stop("Duplicate sample_id rownames detected in SIAMCAT pred_matrix(sc_obj) (Rule 1)")
 }
 
-# Fail-closed sample_id alignment between pred_matrix and metadata
+# Strict sample_id alignment between pred_matrix and metadata
 missing_in_meta <- setdiff(pm_ids, meta$sample_id)
 missing_in_pm   <- setdiff(meta$sample_id, pm_ids)
 if (!allow_subset && (length(missing_in_meta) > 0 || length(missing_in_pm) > 0)) {
@@ -144,7 +144,7 @@ if ("days_since_enrollment" %in% colnames(meta)) {
   }
 }
 
-# Build long-format Schema 1.1 prediction registry preserving full IEEE-754 double precision
+# Build long-format EstiScore prediction registry preserving full IEEE-754 double precision
 n_runs <- ncol(pm)
 pred_rows <- do.call(rbind, lapply(seq_len(n_runs), function(r) {
   data.frame(

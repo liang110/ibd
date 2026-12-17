@@ -1,4 +1,4 @@
-"""Build auditable cohort and feature contracts from frozen delimited matrices."""
+"""Build auditable cohort and feature contracts from curated abundance matrices."""
 
 from __future__ import annotations
 

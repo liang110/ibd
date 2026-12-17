@@ -1,4 +1,4 @@
-"""Automated pytest suite for Schema 1.1 fail-closed validator, exact-rational probability
+"""Automated pytest suite for the EstiScore validator, exact-rational probability
 aggregation, prevalence-invariant AP_std(0.5), Brier Skill Score, permutation-invariant
 tie-aware multi-model ranking, R=1 collapse, window-aligned weights generator, and CLI."""
 from __future__ import annotations
@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from generate_cluster_weights import generate_shared_weights
-from score_declaration_v1_1 import (
+from estiscore import (
     evaluate,
     evaluate_full,
     read_table,
@@ -28,7 +28,7 @@ from score_declaration_v1_1 import (
     validate_inputs,
 )
 
-BASE_DECL = json.loads((ROOT / "example_declaration_v1_1.json").read_text(encoding="utf-8"))
+BASE_DECL = json.loads((ROOT / "example_declaration.json").read_text(encoding="utf-8"))
 
 
 def exact_rational_metrics(y, probs, weights):
@@ -322,7 +322,7 @@ def test_permutation_invariant_tie_aware_ranking_and_brier_minimization():
     assert set(rk_brier["metric"]) == {"brier"}
 
 
-def test_all_fail_closed_rejection_rules_1_to_7b():
+def test_all_validation_rejection_rules_1_to_7():
     decl, recs, weights, order, _ = make_fixture()
 
     # Rule 1: duplicate primary key
@@ -399,17 +399,17 @@ def test_all_fail_closed_rejection_rules_1_to_7b():
     with pytest.raises(ValueError, match="Rule 6"):
         evaluate(d6_bca, recs_min1, w_min1, ord_min1)
 
-    # Rule 7a: negative weights
+    # Rule 7: negative weights
     w_neg = weights.copy()
     w_neg.loc[0, "weight"] = -1
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate(decl, recs, w_neg, order)
 
-    # Rule 7b: valid two-class draws below min_valid_draws
+    # Rule 7: valid two-class draws below min_valid_draws
     w_one = weights.copy()
     w_one.loc[(w_one["replicate"] == 0) & (w_one["bootstrap_cluster"].isin(["u0", "u1", "u2"])), "weight"] = 2
     w_one.loc[(w_one["replicate"] == 0) & (w_one["bootstrap_cluster"].isin(["u3", "u4", "u5"])), "weight"] = 0
-    with pytest.raises(ValueError, match="Rule 7b"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate(decl, recs, w_one, order)
 
 
@@ -517,7 +517,7 @@ def test_hardened_fail_closed_cross_table_and_resample_size_checks():
     with pytest.raises(ValueError, match="Rule 5"):
         evaluate(d_ord, recs, weights, ord_float)
 
-    # Multi-model specimen->participant mismatch across models (Rule 5 if order supplied, Rule 7a without order)
+    # Multi-model specimen->participant mismatch across models (Rule 5 if order supplied, Rule 7 without order)
     d_multi = copy.deepcopy(decl)
     d_multi.pop("model")
     d_multi["models"] = ["M1", "M2"]
@@ -525,12 +525,12 @@ def test_hardened_fail_closed_cross_table_and_resample_size_checks():
     recs_bad_m.loc[(recs_bad_m["model"] == "M2") & (recs_bad_m["sample_id"] == "u0_s1"), "bootstrap_cluster"] = "u1"
     with pytest.raises(ValueError, match="Rule 5"):
         evaluate_full(d_multi, recs_bad_m, weights, order)
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate_full(d_multi, recs_bad_m, weights, order=None)
 
     w_bad_sum = weights.copy()
     w_bad_sum.loc[(w_bad_sum["replicate"] == 0) & (w_bad_sum["bootstrap_cluster"] == "u0"), "weight"] = 5
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate(decl, recs, w_bad_sum, order)
 
 
@@ -572,7 +572,7 @@ def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
     # --validate-only with --weights-manifest
     cmd_v = [
         sys.executable,
-        str(ROOT / "score_declaration_v1_1.py"),
+        str(ROOT / "estiscore.py"),
         "--validate-only",
         "--declaration",
         str(decl_p),
@@ -590,7 +590,7 @@ def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
     assert v_out["status"] == "PASS"
     assert v_out["n_rejected_generation_draws"] == man["n_rejected_one_class_draws"]
 
-    # Tampered SHA-256 manifest fails closed under Rule 7b
+    # Tampered SHA-256 manifest fails closed under Rule 7
     bad_man = copy.deepcopy(man)
     bad_man["sha256"] = "0" * 64
     bad_man_p = tmp_path / "bad_manifest.json"
@@ -598,7 +598,7 @@ def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
     r_bad = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "score_declaration_v1_1.py"),
+            str(ROOT / "estiscore.py"),
             "--validate-only",
             "--declaration",
             str(decl_p),
@@ -615,13 +615,13 @@ def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
         text=True,
     )
     assert r_bad.returncode != 0
-    assert "Rule 7b" in r_bad.stderr
+    assert "Rule 7" in r_bad.stderr
 
     # Full scoring via CLI with manifest tracking
     subprocess.run(
         [
             sys.executable,
-            str(ROOT / "score_declaration_v1_1.py"),
+            str(ROOT / "estiscore.py"),
             "--declaration",
             str(decl_p),
             "--predictions",
@@ -649,15 +649,15 @@ def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
     """Reject missing (replicate, bootstrap_cluster) weight cells and align top-1/top-2 ordering to NEAR_ZERO_TOL."""
     decl, recs, weights, order, _ = make_fixture()
 
-    # Dropping one cell (even with weight=0) from dense weights grid must fail closed under Rule 7a
+    # Dropping one cell (even with weight=0) from dense weights grid must fail closed under Rule 7
     zero_rows = weights.loc[weights["weight"] == 0]
     assert not zero_rows.empty
     w_missing = weights.drop(index=zero_rows.index[0]).copy()
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate(decl, recs, w_missing, order)
 
     # Boundary test: two models separated by 2e-13 across 1e-12 decimal rounding boundary (0.5000000000004 vs .0006)
-    from score_declaration_v1_1 import NEAR_ZERO_TOL, _canonical_leader_sets
+    from estiscore import NEAR_ZERO_TOL, _canonical_leader_sets
 
     models = ["Alpha", "Beta", "Gamma"]
     mat = np.array(
@@ -679,14 +679,14 @@ def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
 
 
 def test_weights_manifest_missing_sha256_fails_closed(tmp_path: Path):
-    """Explicit --weights-manifest lacking a non-empty sha256 digest must fail closed under Rule 7b."""
-    from score_declaration_v1_1 import _verify_weights_manifest
+    """Explicit --weights-manifest lacking a non-empty sha256 digest must fail closed under Rule 7."""
+    from estiscore import _verify_weights_manifest
 
     w_file = tmp_path / "weights.csv"
     w_file.write_text("direction,replicate,bootstrap_cluster,weight\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="Rule 7b"):
+    with pytest.raises(ValueError, match="Rule 7"):
         _verify_weights_manifest(w_file, {"n_rejected_one_class_draws": 0})
-    with pytest.raises(ValueError, match="Rule 7b"):
+    with pytest.raises(ValueError, match="Rule 7"):
         _verify_weights_manifest(w_file, {"sha256": "", "n_rejected_one_class_draws": 0})
 
 
@@ -714,7 +714,7 @@ def test_bca_stratified_weights_emits_warning():
 
 def test_multimodel_rejects_specimen_participant_and_label_mismatch():
     """Multi-model evaluation must fail closed on specimen-ID, participant-ownership, or label mismatches across models."""
-    from score_declaration_v1_1 import validate_inputs
+    from estiscore import validate_inputs
 
     decl, recs, weights, order, _ = make_fixture()
     decl_mm = copy.deepcopy(decl)
@@ -723,23 +723,23 @@ def test_multimodel_rejects_specimen_participant_and_label_mismatch():
 
     # 1) Specimen-ID mismatch between M1 and M2 (same participants, M2 missing one repeat specimen of u0)
     recs_drop_spec = recs.loc[~((recs["model"] == "M2") & (recs["sample_id"] == "u0_s2"))].copy()
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         validate_inputs(decl_mm, recs_drop_spec, weights, order=None)
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate_full(decl_mm, recs_drop_spec, weights, order=None)
 
     # 2) Participant-ownership mismatch between M1 and M2 (u0_s1 reassigned to u1 in M2 only)
     recs_swap_pid = recs.copy()
     recs_swap_pid.loc[(recs_swap_pid["model"] == "M2") & (recs_swap_pid["sample_id"] == "u0_s1"), "bootstrap_cluster"] = "u1"
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         validate_inputs(decl_mm, recs_swap_pid, weights, order=None)
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate_full(decl_mm, recs_swap_pid, weights, order=None)
 
     # 3) Participant label mismatch between M1 and M2 (all u0 specimens flipped to 0 in M2 only)
     recs_flip_lbl = recs.copy()
     recs_flip_lbl.loc[(recs_flip_lbl["model"] == "M2") & (recs_flip_lbl["bootstrap_cluster"] == "u0"), "outcome_ibd"] = 0
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         validate_inputs(decl_mm, recs_flip_lbl, weights, order=None)
-    with pytest.raises(ValueError, match="Rule 7a"):
+    with pytest.raises(ValueError, match="Rule 7"):
         evaluate_full(decl_mm, recs_flip_lbl, weights, order=None)

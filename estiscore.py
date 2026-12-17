@@ -1,4 +1,4 @@
-"""Schema 1.1 fail-closed validator and exact-rational probability-aggregation dual-path scorer.
+"""EstiScore declarative post-fit validator and exact-rational dual-path scorer.
 
 Supports:
 - All six protocol objects (A, B, C, D, E, E_B)
@@ -12,7 +12,7 @@ Supports:
   first_three_retained, within_days_k)
 - Shared participant-cluster bootstrap (percentile_95 and optional bca_95 with mid-p ties
   and minority-class jackknife guard)
-- Fail-closed pre-scoring validation (Rules 1, 2, 3, 4, 5, 6, 7a, 7b), optional
+- Pre-scoring validation (Rules 1-7), optional
   --weights-manifest SHA-256 verification, and --validate-only mode
 - Near-zero tolerance guard (1e-12) for constant baselines and exact ties
 """
@@ -35,12 +35,12 @@ HERE = Path(__file__).resolve().parent
 
 
 def _load_schema() -> dict:
-    local = HERE / "scoring_declaration_v1_1.schema.json"
+    local = HERE / "src" / "estiscore_schema" / "estiscore_declaration.schema.json"
     if local.exists():
         return json.loads(local.read_text(encoding="utf-8"))
     return json.loads(
-        importlib.resources.files("scoring_protocol_schema")
-        .joinpath("scoring_declaration_v1_1.schema.json")
+        importlib.resources.files("estiscore_schema")
+        .joinpath("estiscore_declaration.schema.json")
         .read_text(encoding="utf-8")
     )
 
@@ -199,7 +199,7 @@ def _declared_models(declaration: dict) -> list[str]:
 
 
 def validate_declaration(declaration: dict) -> None:
-    """Enforce Schema 1.1 JSON contract and semantic fail-closed checks (Rules 5, 6, 7b)."""
+    """Enforce EstiScore JSON schema contract and semantic validation checks (Rules 5-7)."""
     error = next(VALIDATOR.iter_errors(declaration), None)
     if error is not None:
         path = error.json_path
@@ -213,7 +213,7 @@ def validate_declaration(declaration: dict) -> None:
     if "_to_" in declaration["direction"] and declaration["direction"].split("_to_")[-1] != declaration["target"]:
         raise ValueError("Direction target suffix disagrees with declared target (Rule 6)")
     if declaration["min_valid_draws"] > declaration["expected_draws"]:
-        raise ValueError("min_valid_draws cannot exceed expected_draws (Rule 7b)")
+        raise ValueError("min_valid_draws cannot exceed expected_draws (Rule 7)")
     rule_objects = [r["object"] for r in declaration["rules"]]
     if len(rule_objects) != len(set(rule_objects)):
         raise ValueError("Duplicate rule object declared in rules (Rule 6)")
@@ -398,41 +398,41 @@ def validate_weights_and_extract(
     pid_list: list[str],
     py: np.ndarray,
 ) -> tuple[np.ndarray, int, int]:
-    """Enforce Rules 7a (matrix integrity & ID alignment) and 7b (valid two-class draws)."""
+    """Enforce Rule 7 (weights matrix integrity, participant alignment, and valid two-class draws)."""
     req_w = ["direction", "replicate", "bootstrap_cluster", "weight"]
     missing_w = [c for c in req_w if c not in weights.columns]
     if missing_w:
-        raise ValueError(f"Weights table missing columns {missing_w} (Rule 7a)")
+        raise ValueError(f"Weights table missing columns {missing_w} (Rule 7)")
 
     local_w = weights.loc[weights["direction"].astype(str).eq(str(declaration["direction"]))].copy()
     if local_w.empty or local_w["replicate"].nunique() != declaration["expected_draws"]:
-        raise ValueError("Requested draw set does not match expected_draws (Rule 7a)")
+        raise ValueError("Requested draw set does not match expected_draws (Rule 7)")
     local_w["bootstrap_cluster"] = local_w["bootstrap_cluster"].astype(str)
     if local_w.duplicated(["replicate", "bootstrap_cluster"]).any() or local_w.isna().any().any():
-        raise ValueError("Missing or duplicate participant bootstrap multiplicities (Rule 7a)")
+        raise ValueError("Missing or duplicate participant bootstrap multiplicities (Rule 7)")
 
     weight_pids = set(local_w["bootstrap_cluster"].unique())
     target_pids = set(pid_list)
     if weight_pids != target_pids:
         raise ValueError(
             f"Bootstrap weights participant set disagrees with eligible target participants "
-            f"(extra={len(weight_pids - target_pids)}, missing={len(target_pids - weight_pids)}) (Rule 7a)"
+            f"(extra={len(weight_pids - target_pids)}, missing={len(target_pids - weight_pids)}) (Rule 7)"
         )
 
     try:
         w_num = pd.to_numeric(local_w["weight"], errors="raise").to_numpy(dtype=np.float64)
     except Exception as exc:
-        raise ValueError("Non-numeric bootstrap multiplicity detected (Rule 7a)") from exc
+        raise ValueError("Non-numeric bootstrap multiplicity detected (Rule 7)") from exc
     if not np.isfinite(w_num).all() or (w_num < 0).any() or not np.all(np.equal(np.mod(w_num, 1.0), 0.0)):
-        raise ValueError("Negative or non-integer bootstrap multiplicity detected (Rule 7a)")
+        raise ValueError("Negative or non-integer bootstrap multiplicity detected (Rule 7)")
     local_w["weight"] = w_num
 
     try:
         rep_num = pd.to_numeric(local_w["replicate"], errors="raise").to_numpy(dtype=np.float64)
     except Exception as exc:
-        raise ValueError("Non-integer replicate index in weights table (Rule 7a)") from exc
+        raise ValueError("Non-integer replicate index in weights table (Rule 7)") from exc
     if not np.isfinite(rep_num).all() or not np.all(np.equal(np.mod(rep_num, 1.0), 0.0)):
-        raise ValueError("Non-integer replicate index in weights table (Rule 7a)")
+        raise ValueError("Non-integer replicate index in weights table (Rule 7)")
     local_w["replicate"] = rep_num.astype(np.int64)
 
     w_piv = (
@@ -444,16 +444,16 @@ def validate_weights_and_extract(
         n_miss = int(w_piv.isna().sum().sum())
         raise ValueError(
             f"Incomplete dense (replicate, bootstrap_cluster) weights matrix: {n_miss} missing cell(s); "
-            f"explicitly supply all U={len(pid_list)} participants for every replicate (Rule 7a)"
+            f"explicitly supply all U={len(pid_list)} participants for every replicate (Rule 7)"
         )
     pw_boot = w_piv.to_numpy(dtype=np.float64)
     row_sums = pw_boot.sum(axis=1)
     if not np.all(row_sums == float(len(pid_list))):
         raise ValueError(
-            f"Bootstrap replicate multiplicity sum must equal U={len(pid_list)} participants for every draw (Rule 7a)"
+            f"Bootstrap replicate multiplicity sum must equal U={len(pid_list)} participants for every draw (Rule 7)"
         )
 
-    # Rule 7b: filter one-class draws under one_class == "reject_draw"
+    # Rule 7: filter one-class draws under one_class == "reject_draw"
     has_pos = pw_boot[:, py == 1].sum(axis=1) > 0
     has_neg = pw_boot[:, py == 0].sum(axis=1) > 0
     valid_mask = has_pos & has_neg
@@ -462,7 +462,7 @@ def validate_weights_and_extract(
     if valid_count < declaration["min_valid_draws"]:
         raise ValueError(
             f"Only {valid_count} valid two-class draws retained ({rejected_count} rejected), "
-            f"below min_valid_draws={declaration['min_valid_draws']} (Rule 7b)"
+            f"below min_valid_draws={declaration['min_valid_draws']} (Rule 7)"
         )
 
     pw_all = np.vstack([np.ones((1, len(pid_list)), dtype=np.float64), pw_boot[valid_mask]])
@@ -472,11 +472,11 @@ def validate_weights_and_extract(
 def _verify_weights_manifest(weights_path: Path, manifest: dict) -> int:
     expected_sha = manifest.get("sha256")
     if not isinstance(expected_sha, str) or not expected_sha.strip():
-        raise ValueError("Weights manifest is missing required non-empty 'sha256' digest (Rule 7b)")
+        raise ValueError("Weights manifest is missing required non-empty 'sha256' digest (Rule 7)")
     actual_sha = sha256_file(weights_path)
     if str(actual_sha).lower() != expected_sha.strip().lower():
         raise ValueError(
-            f"Weights CSV SHA-256 mismatch against manifest ({actual_sha} != {expected_sha}) (Rule 7b)"
+            f"Weights CSV SHA-256 mismatch against manifest ({actual_sha} != {expected_sha}) (Rule 7)"
         )
     return int(manifest.get("n_rejected_one_class_draws", 0))
 
@@ -532,7 +532,7 @@ def validate_inputs(
     order: pd.DataFrame | None = None,
     n_rejected_generation_draws: int | None = None,
 ) -> dict:
-    """Run all 7 fail-closed pre-scoring rules without computing scores (--validate-only)."""
+    """Run all 7 pre-scoring pre-scoring rules without computing scores (--validate-only)."""
     validate_declaration(declaration)
     models = _declared_models(declaration)
     ref_samples = None
@@ -555,7 +555,7 @@ def validate_inputs(
             ref_samples = samples
             ref_people = people
         elif not samples.equals(ref_samples):
-            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7a)")
+            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7)")
 
     pid_list = ref_people["bootstrap_cluster"].tolist()
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
@@ -731,7 +731,7 @@ def evaluate_full(
             ref_samples = samples
             ref_people = people
         elif not samples.equals(ref_samples):
-            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7a)")
+            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7)")
         frames_by_model[m] = frame
 
     pid_list = ref_people["bootstrap_cluster"].tolist()
@@ -958,7 +958,7 @@ def evaluate_full(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--declaration", type=Path, required=True, help="Schema 1.1 JSON declaration path.")
+    parser.add_argument("--declaration", type=Path, required=True, help="EstiScore JSON declaration path.")
     parser.add_argument("--predictions", type=Path, required=True, help="Supplied upstream prediction registry CSV.")
     parser.add_argument("--weights", type=Path, required=True, help="Shared participant-cluster weights CSV.")
     parser.add_argument(
@@ -968,7 +968,7 @@ def main() -> None:
         help="Optional weights manifest JSON for SHA-256 verification and generation-stage rejected-draw tracking.",
     )
     parser.add_argument("--order", type=Path, default=None, help="Specimen ordering CSV (required for restricted eligibility).")
-    parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7b fail-closed validation and exit.")
+    parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7b pre-scoring validation and exit.")
     parser.add_argument("--output", "--out", dest="output", type=Path, default=None, help="Output scores CSV path.")
     parser.add_argument("--contrasts-output", type=Path, default=None, help="Output contrasts CSV path.")
     parser.add_argument("--ranking-output", type=Path, default=None, help="Optional multi-model leader-turnover CSV path.")

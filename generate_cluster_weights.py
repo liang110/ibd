@@ -1,4 +1,4 @@
-"""Deterministic shared participant-cluster bootstrap multiplicity generator for Schema 1.1.
+"""Deterministic shared participant-cluster bootstrap multiplicity generator for EstiScore.
 
 Produces a long-format CSV with exact columns:
     direction, replicate, bootstrap_cluster, weight
@@ -174,7 +174,7 @@ def generate_shared_weights(
     n_neg = int((py == 0).sum())
     if n_pos == 0 or n_neg == 0:
         raise ValueError(
-            f"Cannot generate two-class draws for direction='{direction}' (pos={n_pos}, neg={n_neg}) (Rule 7b)"
+            f"Cannot generate two-class draws for direction='{direction}' (pos={n_pos}, neg={n_neg}) (Rule 7)"
         )
 
     rng = np.random.default_rng(seed)
@@ -207,7 +207,7 @@ def generate_shared_weights(
 
         if len(accepted) < draws:
             raise ValueError(
-                f"Only {len(accepted)} valid two-class draws obtained after {attempts} attempts (Rule 7b)"
+                f"Only {len(accepted)} valid two-class draws obtained after {attempts} attempts (Rule 7)"
             )
         mat = np.vstack(accepted).astype(np.int64)  # (draws, u)
 
@@ -224,7 +224,7 @@ def generate_shared_weights(
         }
     )
     manifest = {
-        "schema_version": "1.1",
+        "schema_version": "1.0",
         "direction": str(direction),
         "eligibility": str(eligibility),
         "calendar_window_days": float(calendar_window_days) if calendar_window_days is not None else None,

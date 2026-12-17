@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Post-fit scoring declaration for participant-constant binary status (Schema 1.1)",
+  "title": "EstiScore post-fit scoring declaration for participant-constant binary outcomes",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -39,7 +39,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "1.1"
+      "const": "1.0"
     },
     "direction": {
       "type": "string",

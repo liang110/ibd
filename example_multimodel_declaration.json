@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.0",
   "direction": "PRISM_to_HMP2_matched",
   "target": "HMP2_matched",
   "models": [

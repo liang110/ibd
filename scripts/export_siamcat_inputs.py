@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Export the fixed shared-species contract for a native SIAMCAT reference run."""
+"""Export the shared 126-species contract for a native SIAMCAT reference run."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Shared-target participant-cluster bootstrap for frozen predictions."""
+"""Shared-target participant-cluster bootstrap for saved external predictions."""
 
 from __future__ import annotations
 
