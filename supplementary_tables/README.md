@@ -1,6 +1,6 @@
 # Publication Result Tables (EstiScore)
 
-This directory contains all 4 Main Tables and 44 Supplementary Tables (21 numbered groups S1–S21) referenced in the manuscript and Supplementary Data.
+This directory contains all 4 Main Tables and 47 Supplementary Tables (21 numbered groups S1–S21; compiled across 48 sheets including `Index` in `Supplementary_Tables_S1_S21.xlsx`) referenced in the manuscript and Supplementary Data.
 
 ## Main Tables
 
@@ -40,8 +40,10 @@ This directory contains all 4 Main Tables and 44 Supplementary Tables (21 number
 - `Supplementary_Table_S14c_Nielsen_66repeat_V1_vs_V2.csv`
 - `Supplementary_Table_S14d_Nielsen_CminusV1_and_country_interaction.csv`
 - `Supplementary_Table_S14e_NielsenESP_target_six_objects_2000.csv`
+- `Supplementary_Table_S14f_nielsen_rs_interaction_ci.csv`
 - `Supplementary_Table_S15a_exact_rational_tie_benchmark.csv`
 - `Supplementary_Table_S15b_simulation_R1_R4_pct_vs_bca.csv`
+- `Supplementary_Table_S15c_random_one_specimen_vs_object_E.csv`
 - `Supplementary_Table_S16a_all16_scopes_dual_path_decomposition_2000.csv`
 - `Supplementary_Table_S16b_all16_scopes_four_pr_metrics_2000.csv`
 - `Supplementary_Table_S17a_subtype_CD_vs_UC_stratified_2000.csv`
@@ -55,3 +57,4 @@ This directory contains all 4 Main Tables and 44 Supplementary Tables (21 number
 - `Supplementary_Table_S20_nielsen_66repeat_l2_weights_and_driver_taxa.csv`
 - `Supplementary_Table_S21a_upstream_three_asymmetry_sensitivity_2000.csv`
 - `Supplementary_Table_S21b_balanced_xgboost_scale_pos_weight_2000.csv`
+- `Supplementary_Table_S21c_without_svm_sensitivity.csv`

@@ -1,0 +1,7 @@
+model,v2_minus_v1_esp_pt,v2_minus_v1_esp_lo,v2_minus_v1_esp_hi,v2_minus_v1_dnk_pt,v2_minus_v1_dnk_lo,v2_minus_v1_dnk_hi,dnk_minus_esp_interaction_pt,dnk_minus_esp_interaction_lo,dnk_minus_esp_interaction_hi,interaction_excl_0
+logistic_l2,0.05029,0.00071,0.10677,0.04665,-0.00611,0.10571,-0.00364,-0.02955,0.02071,False
+elastic_net,0.049,-0.00055,0.10659,0.04051,-0.01275,0.09931,-0.00849,-0.03222,0.0129,False
+linear_svm,0.03957,-0.00928,0.09709,0.03034,-0.02131,0.0909,-0.00923,-0.03801,0.01676,False
+random_forest,0.00284,-0.05653,0.06145,0.00766,-0.0344,0.05038,0.00482,-0.02398,0.03126,False
+xgboost,0.00858,-0.04588,0.06332,0.02262,-0.02041,0.0672,0.01405,-0.0067,0.04029,False
+shallow_mlp_es_off,0.05393,0.00063,0.10934,0.0564,0.00215,0.11359,0.00247,-0.0079,0.0142,False
