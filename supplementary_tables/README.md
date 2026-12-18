@@ -1,6 +1,6 @@
 # Publication Result Tables (EstiScore)
 
-This directory contains all 4 Main Tables and 47 Supplementary Tables (21 numbered groups S1–S21; compiled across 48 sheets including `Index` in `Supplementary_Tables_S1_S21.xlsx`) referenced in the manuscript and Supplementary Data.
+This directory contains all 4 Main Tables and 47 Supplementary Tables (21 numbered groups S1–S21; compiled across 48 sheets including `Index` in `Supplementary_Tables_S1_S21.xlsx`) referenced in the manuscript and Supplementary Data. Tables `S4` (2,016 rows) and `S16a` (8,064 rows) cover all seven native CLI metrics including `brier_skill_score`, and Table `S12i` (18 rows) includes both `all_eligible_within_k` and `constant_118_participants` calendar-window cohorts.
 
 ## Main Tables
 
