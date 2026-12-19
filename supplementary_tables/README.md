@@ -1,6 +1,6 @@
 # Publication Result Tables (EstiScore)
 
-This directory contains all 4 Main Tables and 47 Supplementary Tables (21 numbered groups S1–S21; compiled across 48 sheets including `Index` in `Supplementary_Tables_S1_S21.xlsx`) referenced in the manuscript and Supplementary Data. Tables `S4` (2,016 rows) and `S16a` (8,064 rows) cover all seven native CLI metrics including `brier_skill_score`, and Table `S12i` (18 rows) includes both `all_eligible_within_k` and `constant_118_participants` calendar-window cohorts.
+This directory contains all 4 Main Tables and 48 Supplementary Tables (21 numbered groups S1–S21; compiled across 49 sheets including `Index` in `Supplementary_Tables_S1_S21.xlsx`) referenced in the manuscript and Supplementary Data. Tables `S4` (2,016 rows) and `S16a` (8,064 rows) cover all seven native CLI metrics including `brier_skill_score`, Table `S12i` (18 rows) includes both `all_eligible_within_k` and `constant_118_participants` calendar-window cohorts, Table `S14g` (18 rows) reports exact paired `[C(all) - C(first)]_full - [C(all) - C(first)]_ESP` window contrasts on shared `Nielsen-full` draws, and Table `S15b` (392 rows, 25 columns) includes independent truth MCSE and Gauss–Hermite-integrated `R4-correlated` marginal versus conditional realized-run coverage.
 
 ## Main Tables
 
@@ -41,6 +41,7 @@ This directory contains all 4 Main Tables and 47 Supplementary Tables (21 number
 - `Supplementary_Table_S14d_Nielsen_CminusV1_and_country_interaction.csv`
 - `Supplementary_Table_S14e_NielsenESP_target_six_objects_2000.csv`
 - `Supplementary_Table_S14f_nielsen_rs_interaction_ci.csv`
+- `Supplementary_Table_S14g_nielsen_paired_full_vs_esp_window_2000.csv`
 - `Supplementary_Table_S15a_exact_rational_tie_benchmark.csv`
 - `Supplementary_Table_S15b_simulation_R1_R4_pct_vs_bca.csv`
 - `Supplementary_Table_S15c_random_one_specimen_vs_object_E.csv`
