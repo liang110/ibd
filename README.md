@@ -1,4 +1,4 @@
-# EstiScore: A Declarative Framework for Estimand-Aware Evaluation of Cross-Cohort Microbiome Prediction with Repeated Sampling
+# EstiScore: task-aligned evaluation of cross-cohort microbiome predictions with repeated sampling
 
 This repository provides the reference implementation of **EstiScore** (`v1.0.0`), a model-agnostic declarative post-fit evaluation framework for repeated-sample cross-cohort microbiome predictions with participant-constant binary outcomes (accepting disease-agnostic input columns `y_true`/`outcome`, `y_prob`, `participant_id`, `run_id` alongside the IBD benchmark defaults), together with the representative multi-cohort IBD testbed source code and complete publication result tables.
 
@@ -84,6 +84,55 @@ Rscript export_siamcat_to_estiscore.R \
   siamcat_predictions.csv siamcat_order.csv
 ```
 
+## Reproducing Figure 4
+
+Use Python 3.10 or later from the repository root. Install the evaluator and its numerical dependencies with `python -m pip install -e .`. The bundled example contains 1,584 retained HMP2 specimens from 103 cases and 27 controls, with ten runs of L2 logistic regression trained on Nielsen-ESP. Its specimen order, participant multiplicities and compressed predictions are checked against `demo_checksums.json` before scoring.
+
+```bash
+python examples/cross_window_demo/run_cross_window_demo.py
+python examples/cross_window_demo/run_group_decomposition.py --output results/group
+```
+
+The first command evaluates the two windows using the EstiScore API. The second evaluates case and control contrasts and checks the estimates, draw counts and limits in `expected_group_decomposition.csv`. The commands require no model training. Both use the same 2,000 draws. The group script checks the decomposition within every draw and uses linear percentile interpolation. Mid-p BCa limits use a participant jackknife. The two 20,000-draw checks in S12n use seed 20261220.
+
+| Comparison | Estimate in AUROC points | 95% percentile interval |
+| --- | ---: | ---: |
+| Both groups, personal means versus first scores | 9.17 | 4.29 to 14.86 |
+| Both groups, window | 7.74 | 3.16 to 13.12 |
+| Both groups, averaging | 1.43 | 0.16 to 2.76 |
+| Controls alone, personal means versus first scores | 5.68 | 1.79 to 9.91 |
+| Controls alone, window | 5.12 | 1.41 to 9.25 |
+| Controls alone, averaging | 0.56 | −0.39 to 1.57 |
+| Cases alone | 3.24 | −0.0009 to 6.43 |
+| Controls minus cases | 2.45 | −2.36 to 7.35 |
+| Interaction | 0.25 | −1.75 to 2.27 |
+
+The one-group comparisons use the recorded diagnoses to analyse a retrospective difference. Predictions for one class use the first retained specimen. In the other class, compare the first score, individual specimens weighted equally within each participant, and the mean probability. Across runs, average the resulting metrics. Table S12m reports 100 times AUROC for the score rows and percentage points for contrasts. Table S12o sorts contributions within a model and source, so rank does not identify the same person across models. Its positive and negative masses are based on the run-averaged change in each pair's concordance.
+
+### Full panel, site analysis and interval coverage
+
+The two figures and workbook below can be built directly from the included summary tables. Plotting and spreadsheet export require `matplotlib` and `openpyxl`.
+
+```bash
+python scripts/plot_group_decomposition.py --output Figure4.png
+python scripts/draw_panel.py --tables supplementary_tables --output FigureS6.png
+python scripts/build_supplementary_workbook.py
+```
+
+For the full six-classifier panel, provide the study's 638,000-row long-format registry (13 directions, eight configurations, ten runs). The raw registry and clinical metadata are separate inputs. Columns are `direction`, `split`, `model`, `sample_id`, `outcome_ibd`, `probability` and `bootstrap_cluster`, with `origin` for stratified evaluations. The HMP2 target is labelled `HMP2_full`. The HMP2 metadata file is `hmp2_metadata_2018-08-20.csv`. For the SVM diagnostic, PLATT is the study's external prediction CSV containing the `grouped_platt_svm` branch with the same prediction keys. Substitute the input paths in these commands.
+
+```bash
+python examples/cross_window_demo/run_group_decomposition.py --registry REGISTRY.csv.gz --output results/panel
+python scripts/hmp2_site_analysis.py --registry REGISTRY.csv.gz --metadata HMP2.csv --demo examples/cross_window_demo --output results/sites
+python scripts/audit_hmp2_cohorts.py --metadata HMP2.csv --predictions REGISTRY.csv.gz --out-dir results/cohorts
+python scripts/check_calibration.py --registry REGISTRY.csv.gz --platt PLATT.csv --output results/diagnostics
+python scripts/simulate_group_coverage.py --output results/group_coverage.csv
+```
+
+The panel script writes Tables S12j,k,m–o. The three site files contain S12p (site and subtype), S12q (paired scores and calprotectin) and S12r (paired L2 minus MLP contrasts). The cohort script reconstructs the exact specimen matches in S2a and computes S18a. The calibration script checks all 208 combinations in S19a and produces S21d. The simulation reproduces the 32 cells of S15e with the empirical class-specific visit-count distributions from the bundled data. The reported analysis used Python 3.12, NumPy 2.3.5 and pandas 3.0.1. Output aggregation uses the clinical fields described in Supplementary Note S7.
+
+The original cohort data remain subject to their providers' access terms. Do not put patient-level metadata or full registries in the publication table directory.
+
 ## Repository Contents
 
 - `src/estiscore_schema/estiscore_declaration.schema.json`: Canonical EstiScore JSON Schema (Draft 2020-12, packaged for wheel installation).
@@ -92,8 +141,8 @@ Rscript export_siamcat_to_estiscore.R \
 - `export_siamcat_to_estiscore.R`: Validated R export script for `SIAMCAT` external prediction matrices.
 - `example_declaration.json` / `example_multimodel_declaration.json`: Single-model and multi-model EstiScore declaration templates.
 - `examples/minimal_demo/`: Self-contained synthetic multi-visit demo with expected reference outputs.
-- `examples/cross_window_demo/`: Self-contained runnable reproduction of the headline `Nielsen-ESP -> HMP2-full` L2 cross-window decomposition (total +9.17 pp [+4.29, +14.86]; follow-up shift +7.74 pp [+3.16, +13.12]; averaging +1.43 pp [+0.16, +2.76], via native `estiscore --declaration examples/cross_window_demo/declaration_all.json --baseline-declaration examples/cross_window_demo/declaration_earliest.json ...` or `python examples/cross_window_demo/run_cross_window_demo.py`, verifying `0.00e+00` decomposition residual and exact match against `expected_cross_window_decomposition.csv` with SHA-256 input checksums).
-- `supplementary_tables/`: Complete set of 4 Main Tables and 52 Supplementary Tables (CSV, 21 numbered groups S1–S21; compiled across 53 sheets including `Index` in the submission workbook `Supplementary_Tables_S1_S21.xlsx`) supporting all manuscript analyses. The full 638,000-row external prediction registry across 13 trained directions and shared target-participant weight tables across 16 evaluation scopes are reproducibly generated from the public cohorts via `scripts/`.
+- `examples/cross_window_demo/` contains the Nielsen-ESP L2 example for joint and group-specific analyses of HMP2.
+- `supplementary_tables/` contains four main tables and 60 supplementary tables in groups S1–S21. The workbook has 61 sheets including the index.
 - `tests/test_estiscore_protocol.py`: Automated verification suite covering exact-rational dyadic and non-dyadic R=3 parity, `AP_std(0.5)` prevalence invariance, `brier_skill_score`, single-visit collapse (`A = E = C`, `B = E_B = D`), `R = 1` collapse, `within_days_k` window-aligned & stratified weights, `bca_95` minority-class guard and stratified-weight warning, permutation-invariant multi-model ranking + top-2 margin CIs + `Delta_DID`, all pre-scoring Rules 1-7, leading-zero ID preservation, mandatory SHA-256 manifest checks, and CLI end-to-end execution.
 - `src/ibd_microbiome_framework/` & `scripts/`: Upstream CLR compositional preprocessing (`CLR -> StandardScaler -> mutual_info_classif`), participant-grouped cross-cohort benchmark training, and reproducibility utilities. Cohort matrices and metadata must be obtained under the original providers' access terms (HMP2/IBDMDB, Franzosa/PRISM, NielsenHB_2014).
 

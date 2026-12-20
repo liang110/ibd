@@ -1,10 +1,7 @@
-Tool_or_Framework,Primary_Scope,Weighting_and_Decomposition,Eligibility_and_Run_Semantics,Inference_and_PR_Metrics,Validation_and_Protocol_Role
-SIAMCAT [11],R microbiome ML toolbox,Grouped CV; per-subject training subsampling; external deduplication,External subsetting; pre-averaged CV,CV curves; interpolated PR-AUC,Native R workflow (verified export bridge)
-xMarkerFinder [12],Cross-cohort biomarker protocol,Specimen-level biomarker validation,Multi-model biomarker pipeline,Standard ROC and raw PR-AUC,Upstream pipeline (structural mapping; not empirical end-to-end validation)
-MMUPHin [13],Batch adjustment & meta-analysis,Study-level heterogeneity discovery,Upstream cross-cohort harmonization,Meta-analytic effect & cluster inference,R/Bioconductor meta-analysis package
-"DEBIAS-M / BRIDGE-KO [14, 15]",Processing-bias correction & transfer,Upstream domain adaptation,Cross-study training transfer,Generalization & negative-transfer analysis,Upstream transfer (BRIDGE-KO structural mapping; not empirical end-to-end validation)
-CAMPP [16],Continuous metagenomic benchmark,Standardized cross-method evaluation,Unified benchmark splits & tasks,Multi-cohort ROC/PR benchmarking,Continuous benchmark (structural mapping; not empirical end-to-end validation)
-DeepIDA-GRU [17],Longitudinal multi-omics classification,Upstream sequence modeling,Longitudinal multi-view training,End-to-end classification accuracy,Upstream deep learning pipeline
-pROC / PRROC / scikit-learn [23-26],General ROC/PR & ML libraries,Unweighted ROC (pROC); optional sample weights (PRROC; scikit-learn),Supplied single score vectors,DeLong ROC; interpolated PR-AUC; weighted AP/Brier,Core metric primitives
-"Cluster & PR theory [27-33]",Statistical estimation foundations,"Inverse-cluster weighting 1/[U*n_j] [27, 28]; informative cluster size in risk models [31]",Marginal estimand theory,Cluster bootstrap [30]; reference-prevalence precision calibration [32]; PR-gain [33],Mathematical estimation foundations
-EstiScore,Model-agnostic post-fit protocol,Equal-participant intermediates; dual-path reweighting vs averaging; Brier bounds,Visit-count & calendar windows; explicit run semantics,"Shared cluster draws, percentile/BCa, tie-aware ranking & margin shift, standardized AP","Declarative schema, 7 validation rules, exact-rational averaging, R bridge"
+Question,Eligible scores,Interpretation
+At the first visit,First retained specimen from each person,Performance at the first observed collection. Report the range of study days.
+By a clinical deadline,Only specimens collected by the chosen day,Time-bounded performance. Report who was eligible at that time.
+For a submitted specimen,"One record per specimen, all equally weighted (A or B)",Frequent contributors receive more weight.
+For a specimen from a randomly selected person,"All eligible specimens, each weighted by 1/(U n_j) (E or E_B)",Each person has equal total weight. Visit scores remain distinct.
+For a series of visits,One mean probability per person (C or D),Performance for a specified series of observations. An all-visit mean uses the available follow-up.
+Whose visits matter?,Mean scores for one diagnostic group and first scores for the other,Compare each combination with first scores in both groups on the same participant list (Figure 4e).

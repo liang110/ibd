@@ -26,3 +26,6 @@ data/private/
 !supplementary_tables/*.csv
 !examples/minimal_demo/
 !examples/minimal_demo/*.csv
+!examples/cross_window_demo/order_hmp2_full.csv
+!examples/cross_window_demo/expected_cross_window_decomposition.csv
+!examples/cross_window_demo/expected_group_decomposition.csv

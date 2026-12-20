@@ -1,7 +1,7 @@
-Object,Path_and_Role,Target_Sampling_Unit_and_Weight,Across_Run_Rule,Minimum_Reporting_Set_Role,Task_Oriented_Scenario_and_Interpretation_Guide
-A,Run-averaged (primary),Random eligible specimen (1/N),"Score each run, average metrics",Required for E - A; primary when scoring random clinical specimens,"Pooled-specimen target: appropriate when random clinical specimens are the unit; paired with E to isolate participant weighting (E - A)"
-E,Run-averaged (diagnostic),Random eligible specimen from a random participant (1/[U*n_j]),"Score each fit r, average metrics",Required diagnostic alongside C (E - A and C - E),Random eligible specimen per participant: inverse-cluster-weighted estimand [27] under observed sampling; matches a prespecified single-visit estimand on the same eligible participant set when class-conditional score distributions coincide
-C,Run-averaged (primary),Participant-averaged prediction (1/U; mean q_jr),"Average visits per run, score, average","Task-indexed participant estimate (first-available, tau-day, or all-visit)","First-available enrolled specimen (single-visit), prespecified tau-day calendar-window averaging (multi-visit), or retrospective all-visit averaging (heteroskedastic under unequal n_j; Eq. 8)"
-B,Ensemble (primary),Random eligible specimen (1/N),"Average runs (p_bar_ji), score once",Report when deploying an R-run probability ensemble,Deployed specimen ensemble: interpret B - A via declared upstream run semantics
-E_B,Ensemble (diagnostic),Random eligible specimen from a random participant (1/[U*n_j]),"Average runs (p_bar_ji), score once",Required diagnostic whenever reporting D vs B,Random eligible specimen per participant (ensemble): preserves exact ordered decomposition D - B = (E_B - B) + (D - E_B) (Eq. 6)
-D,Ensemble (primary),Participant-averaged ensemble (1/U; mean q_bar_j),"Average runs and visits, score once",Primary headline for deployed R-fit ensembles at participant level,"Deployed participant-level ensemble: shares the single-visit, prespecified tau-day multi-visit, retrospective all-visit, and constant-y_j boundaries of Object C"
+Rule,Summary,Scoring unit and weight,Treatment of runs,Question addressed
+A,Per run,"Specimen, 1/N",Average metrics,How well does a typical specimen score?
+E,Per run,"Specimen, 1/(U n_j)",Average metrics,What changes when people receive equal weight?
+C,Per run,"Participant mean q_jr, 1/U",Average metrics,How well does a person’s mean score discriminate?
+B,Ensemble,"Specimen, 1/N",Score p_bar_ji once,How does the mean of the run probabilities score per specimen?
+EB,Ensemble,"Specimen, 1/(U n_j)",Score p_bar_ji once,How does the ensemble score with equal weight per person?
+D,Ensemble,"Participant mean q_bar_j, 1/U",Score once,How well does the mean over runs and visits perform?
