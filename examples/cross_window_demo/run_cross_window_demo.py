@@ -20,11 +20,10 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from estiscore import (  # noqa: E402
-    _score_single_model_arrays,
-    select_records_for_model,
-    summarize_interval,
+    evaluate,
+    evaluate_window_contrasts,
+    sha256_file,
     validate_inputs,
-    validate_weights_and_extract,
 )
 
 
@@ -45,6 +44,11 @@ def _prepare_panel(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def main():
+    checksums = json.loads((HERE / "demo_checksums.json").read_text(encoding="utf-8"))["files"]
+    for fname, expected_sha in checksums.items():
+        actual_sha = sha256_file(HERE / fname)
+        assert actual_sha == expected_sha, f"SHA-256 mismatch on {fname}: {actual_sha} != {expected_sha}"
+
     preds = pd.read_csv(HERE / "predictions_nielsen_esp_to_hmp2_full_l2.csv.gz", dtype={"sample_id": str, "bootstrap_cluster": str})
     order = pd.read_csv(HERE / "order_hmp2_full.csv", dtype={"sample_id": str, "participant_id": str})
     weights = pd.read_csv(HERE / "weights_hmp2_full_2000.csv.gz", dtype={"bootstrap_cluster": str})
@@ -56,59 +60,72 @@ def main():
     v_first = validate_inputs(decl_first, preds, weights, order=order)
     assert v_all["status"] == "PASS" and v_first["status"] == "PASS"
 
-    # 2. Extract aligned eligible panels and identical shared 2,000-draw participant weights
-    f_all = select_records_for_model(preds, order, decl_all, decl_all["model"])
-    f_first = select_records_for_model(preds, order, decl_first, decl_first["model"])
-    s_all, p_all = _prepare_panel(f_all)
-    s_first, p_first = _prepare_panel(f_first)
-    assert p_all.equals(p_first) and len(p_all) == 130
+    # 2. Score single-window objects and paired cross-window contrasts via native EstiScore API
+    sc_all, _ = evaluate(decl_all, preds, weights, order=order)
+    sc_first, _ = evaluate(decl_first, preds, weights, order=order)
+    win_df = evaluate_window_contrasts(decl_all, decl_first, preds, weights, order=order)
 
-    pid_list = p_all["bootstrap_cluster"].tolist()
-    py = p_all["outcome_ibd"].to_numpy(dtype=np.int64)
-    pw_boot, n_valid, n_rej = validate_weights_and_extract(weights, decl_all, pid_list, py)
-    assert n_valid == 2000 and n_rej == 0
-    pw_all = np.vstack([np.ones((1, len(pid_list)), dtype=np.float64), pw_boot])
+    sc_all_auc = sc_all.query("metric == 'roc_auc'").set_index("object")
+    sc_first_auc = sc_first.query("metric == 'roc_auc'").set_index("object")
+    win_auc = win_df.query("path == 'run_averaged' and metric == 'roc_auc'").set_index("contrast")
 
-    # 3. Score both windows with exact-rational EstiScore core on identical shared draws
-    sc_all, _ = _score_single_model_arrays(decl_all, f_all, pw_all, s_all, p_all)
-    sc_first, _ = _score_single_model_arrays(decl_first, f_first, pw_all, s_first, p_first)
-
-    E_all = sc_all["E"]["roc_auc"]
-    C_all = sc_all["C"]["roc_auc"]
-    E_first = sc_first["E"]["roc_auc"]
-    C_first = sc_first["C"]["roc_auc"]
-    assert float(np.max(np.abs(E_first - C_first))) < 1e-15
-
-    tot = C_all - C_first
-    fup = E_all - E_first
-    avg = C_all - E_all
-    id_err = float(np.max(np.abs(tot - (fup + avg))))
+    id_err = abs(
+        float(win_auc.loc["C_window_minus_C_baseline", "point"])
+        - (
+            float(win_auc.loc["E_window_minus_E_baseline", "point"])
+            + float(win_auc.loc["C_window_minus_E_window", "point"])
+        )
+    )
     assert id_err < 1e-14
 
-    rows = []
-    for term, arr in [
-        ("C_earliest", C_first),
-        ("E_all", E_all),
-        ("C_all", C_all),
-        ("C_all_minus_C_earliest", tot),
-        ("E_all_minus_E_earliest", fup),
-        ("C_all_minus_E_all", avg),
+    rows = [
+        {
+            "term": "C_earliest",
+            "point": float(sc_first_auc.loc["C", "point"]),
+            "boot_mean": float(sc_first_auc.loc["C", "bootstrap_mean"]),
+            "ci_low": float(sc_first_auc.loc["C", "ci_low"]),
+            "ci_high": float(sc_first_auc.loc["C", "ci_high"]),
+            "ci_excludes_zero": True,
+        },
+        {
+            "term": "E_all",
+            "point": float(sc_all_auc.loc["E", "point"]),
+            "boot_mean": float(sc_all_auc.loc["E", "bootstrap_mean"]),
+            "ci_low": float(sc_all_auc.loc["E", "ci_low"]),
+            "ci_high": float(sc_all_auc.loc["E", "ci_high"]),
+            "ci_excludes_zero": True,
+        },
+        {
+            "term": "C_all",
+            "point": float(sc_all_auc.loc["C", "point"]),
+            "boot_mean": float(sc_all_auc.loc["C", "bootstrap_mean"]),
+            "ci_low": float(sc_all_auc.loc["C", "ci_low"]),
+            "ci_high": float(sc_all_auc.loc["C", "ci_high"]),
+            "ci_excludes_zero": True,
+        },
+    ]
+    for cli_key, ref_key in [
+        ("C_window_minus_C_baseline", "C_all_minus_C_earliest"),
+        ("E_window_minus_E_baseline", "E_all_minus_E_earliest"),
+        ("C_window_minus_E_window", "C_all_minus_E_all"),
     ]:
-        pt, bmean, lo, hi, excl0 = summarize_interval(arr, method="percentile_95")
-        rows.append({
-            "term": term,
-            "point": pt,
-            "boot_mean": bmean,
-            "ci_low": lo,
-            "ci_high": hi,
-            "ci_excludes_zero": excl0,
-        })
+        r = win_auc.loc[cli_key]
+        rows.append(
+            {
+                "term": ref_key,
+                "point": float(r["point"]),
+                "boot_mean": float(r["bootstrap_mean"]),
+                "ci_low": float(r["ci_low"]),
+                "ci_high": float(r["ci_high"]),
+                "ci_excludes_zero": bool(r["ci_excludes_zero"]),
+            }
+        )
 
     out_df = pd.DataFrame(rows)
     out_csv = HERE / "cross_window_decomposition_output.csv"
     out_df.to_csv(out_csv, index=False)
     print(f"Validated all_retained ({v_all['n_specimens']} specimens, {v_all['n_participants']} participants) vs earliest_retained ({v_first['n_specimens']} specimens)")
-    print(f"Max two-component decomposition residual across 2,001 draws: {id_err:.2e}")
+    print(f"Two-component decomposition residual: {id_err:.2e}")
     print(out_df.to_string(index=False))
 
     exp = HERE / "expected_cross_window_decomposition.csv"

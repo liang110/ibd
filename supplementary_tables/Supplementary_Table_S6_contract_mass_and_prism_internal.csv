@@ -1,7 +1,7 @@
 Analysis,Setting,Mean_AUROC,Mean_AP,Mean_Brier,Extra
-Feature_contract_495438,"cap=100, min_prev=0.10",0.6799,0.7581,0.2595,max |dAUROC|=0.0291
+Feature_contract_495438,"cap=100, min_prev=0.10 (main pipeline)",0.6799,0.7581,0.2595,max |dAUROC|=0.0291
 Feature_contract_495438,"cap=126, min_prev=0.05",0.6626,0.7479,0.2708,max |dAUROC|=0.0811
-Feature_contract_495438,"cap=126, min_prev=0.10 (default)",0.6763,0.7558,0.2627,max |dAUROC|=0.0000
+Feature_contract_495438,"cap=126, min_prev=0.10 (no-cap reference)",0.6763,0.7558,0.2627,max |dAUROC|=0.0000
 Feature_contract_495438,"cap=126, min_prev=0.20",0.677,0.7554,0.2557,max |dAUROC|=0.0865
 Feature_contract_495438,"cap=50, min_prev=0.10",0.6805,0.7501,0.2623,max |dAUROC|=0.1095
 PRISM_internal_origin,Discovery(155)->Validation(65) L2,0.789,0.899,0.228,SD 0.045 / 0.021 / 0.016

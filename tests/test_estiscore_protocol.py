@@ -269,6 +269,13 @@ def test_calendar_window_bca_and_multimodel_turnover():
     assert (scores["ci_low"] <= scores["ci_high"] + 1e-12).all()
     assert np.all(np.isfinite(contrasts[["ci_low", "ci_high"]].to_numpy()))
 
+    # Direct check of one-sided BCa denominator guard (d <= 1e-12 -> nominal fallback, preserving lo <= hi)
+    from estiscore import summarize_interval
+    huge_boot = np.concatenate(([1.0], np.linspace(0.0, 0.99, 500000)))
+    extreme_jk = np.array([10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])  # strong positive acceleration
+    _, _, lo_g, hi_g, _ = summarize_interval(huge_boot, "bca_95", jackknife_values=extreme_jk)
+    assert np.isfinite(lo_g) and np.isfinite(hi_g) and lo_g <= hi_g
+
     # Multi-model declaration with leader turnover, top-2 margin CIs, Delta_DID, and C_vs_E/D_vs_E_B
     decl_m = copy.deepcopy(decl)
     decl_m.pop("model")
@@ -743,3 +750,234 @@ def test_multimodel_rejects_specimen_participant_and_label_mismatch():
         validate_inputs(decl_mm, recs_flip_lbl, weights, order=None)
     with pytest.raises(ValueError, match="Rule 7"):
         evaluate_full(decl_mm, recs_flip_lbl, weights, order=None)
+
+
+def test_order_roster_completeness_rejects_globally_omitted_specimen():
+    """Supplying --order target roster must detect specimens omitted across all runs and all models (Rule 5)."""
+    decl, recs, weights, order, _ = make_fixture()
+    # Omit trailing specimen u0_s3 across all runs and all models so internal run x specimen grid
+    # and contiguous 1..2 retained_order of remaining u0 specimens stay intact without roster check.
+    recs_omit_tail = recs.loc[recs["sample_id"] != "u0_s3"].copy()
+    with pytest.raises(ValueError, match="Rule 5"):
+        validate_inputs(decl, recs_omit_tail, weights, order=order)
+    with pytest.raises(ValueError, match="Rule 5"):
+        evaluate(decl, recs_omit_tail, weights, order=order)
+
+
+def test_native_cross_window_contrasts_and_cli(tmp_path: Path):
+    """Verify native cross-window decomposition API and --baseline-declaration CLI workflow."""
+    from estiscore import evaluate_window_contrasts
+
+    decl_all, recs, weights, order, _ = make_fixture()
+    decl_first = copy.deepcopy(decl_all)
+    decl_first["eligibility"] = "earliest_retained"
+    decl_first["assessment_time"] = "at_first_retained_collection"
+
+    win_df = evaluate_window_contrasts(decl_all, decl_first, recs, weights, order)
+    sub_auc = win_df.query("path == 'run_averaged' and metric == 'roc_auc'").set_index("contrast")
+    tot = sub_auc.loc["C_window_minus_C_baseline", "point"]
+    fup = sub_auc.loc["E_window_minus_E_baseline", "point"]
+    avg = sub_auc.loc["C_window_minus_E_window", "point"]
+    base_avg = sub_auc.loc["C_baseline_minus_E_baseline", "point"]
+    assert abs(base_avg) <= 1e-15
+    assert abs(tot - (fup + avg)) <= 1e-15
+
+    # Missing order table or participant-set mismatch must fail closed
+    with pytest.raises(ValueError, match="Rule 5"):
+        evaluate_window_contrasts(decl_all, decl_first, recs, weights, order=None)
+
+    ord_drop = order.copy()
+    ord_drop.loc[ord_drop["sample_id"] == "u2_s1", "days_since_enrollment"] = 90
+    decl_30d = copy.deepcopy(decl_all)
+    decl_30d["eligibility"] = "within_days_k"
+    decl_30d["assessment_time"] = "within_calendar_window_days"
+    decl_30d["order_key"] = "days_since_enrollment"
+    decl_30d["calendar_window_days"] = 30
+    with pytest.raises(ValueError, match="Rule 7"):
+        evaluate_window_contrasts(decl_all, decl_30d, recs, weights, ord_drop)
+
+    # End-to-end CLI execution with --baseline-declaration and --window-contrasts-output
+    preds_p = tmp_path / "preds.csv"
+    weights_p = tmp_path / "weights.csv"
+    order_p = tmp_path / "order.csv"
+    decl_all_p = tmp_path / "decl_all.json"
+    decl_first_p = tmp_path / "decl_first.json"
+    out_scores_p = tmp_path / "scores.csv"
+    out_win_p = tmp_path / "win_contrasts.csv"
+    recs.to_csv(preds_p, index=False)
+    weights.to_csv(weights_p, index=False)
+    order.to_csv(order_p, index=False)
+    decl_all_p.write_text(json.dumps(decl_all, indent=2), encoding="utf-8")
+    decl_first_p.write_text(json.dumps(decl_first, indent=2), encoding="utf-8")
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "estiscore.py"),
+            "--declaration",
+            str(decl_all_p),
+            "--baseline-declaration",
+            str(decl_first_p),
+            "--predictions",
+            str(preds_p),
+            "--weights",
+            str(weights_p),
+            "--order",
+            str(order_p),
+            "--output",
+            str(out_scores_p),
+            "--window-contrasts-output",
+            str(out_win_p),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert out_win_p.exists()
+    cli_win = pd.read_csv(out_win_p)
+    pd.testing.assert_frame_equal(
+        win_df[["path", "contrast", "metric", "point", "ci_low", "ci_high"]],
+        cli_win[["path", "contrast", "metric", "point", "ci_low", "ci_high"]],
+        check_exact=False,
+        atol=1e-14,
+    )
+
+
+def test_cross_window_demo_cli_reproduces_headline_decomposition(tmp_path: Path):
+    """Headline Nielsen-ESP -> HMP2-full cross-window demo matches expected reference via native CLI."""
+    demo_dir = ROOT / "examples" / "cross_window_demo"
+    out_scores = tmp_path / "demo_scores.csv"
+    out_win = tmp_path / "demo_window_contrasts.csv"
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "estiscore.py"),
+            "--declaration",
+            str(demo_dir / "declaration_all.json"),
+            "--baseline-declaration",
+            str(demo_dir / "declaration_earliest.json"),
+            "--predictions",
+            str(demo_dir / "predictions_nielsen_esp_to_hmp2_full_l2.csv.gz"),
+            "--weights",
+            str(demo_dir / "weights_hmp2_full_2000.csv.gz"),
+            "--order",
+            str(demo_dir / "order_hmp2_full.csv"),
+            "--output",
+            str(out_scores),
+            "--window-contrasts-output",
+            str(out_win),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    win_df = pd.read_csv(out_win)
+    auc_rows = win_df.query("path == 'run_averaged' and metric == 'roc_auc'").set_index("contrast")
+    ref = pd.read_csv(demo_dir / "expected_cross_window_decomposition.csv").set_index("term")
+    for cli_key, ref_key in [
+        ("C_window_minus_C_baseline", "C_all_minus_C_earliest"),
+        ("E_window_minus_E_baseline", "E_all_minus_E_earliest"),
+        ("C_window_minus_E_window", "C_all_minus_E_all"),
+    ]:
+        for col in ("point", "ci_low", "ci_high"):
+            assert abs(float(auc_rows.loc[cli_key, col]) - float(ref.loc[ref_key, col])) <= 1e-12
+
+
+def test_rule5_rejects_swapped_specimen_participant_assignment():
+    """Rule 5 must reject swapped sample_id -> participant_id assignments even when both ID sets match."""
+    decl, recs, weights, order, _ = make_fixture()
+    pid_map = recs[["sample_id", "bootstrap_cluster"]].drop_duplicates()
+    swapped_order = order.merge(pid_map, on="sample_id", how="left")
+    p0 = swapped_order.loc[swapped_order["sample_id"] == "u0_s1", "bootstrap_cluster"].iloc[0]
+    p2 = swapped_order.loc[swapped_order["sample_id"] == "u2_s1", "bootstrap_cluster"].iloc[0]
+    swapped_order.loc[swapped_order["sample_id"] == "u0_s1", "bootstrap_cluster"] = p2
+    swapped_order.loc[swapped_order["sample_id"] == "u2_s1", "bootstrap_cluster"] = p0
+    with pytest.raises(ValueError, match="Rule 5"):
+        validate_inputs(decl, recs, weights, swapped_order)
+
+
+def test_cross_window_rejects_mismatched_run_semantics_or_runs():
+    """Cross-window declarations must match on upstream_run_semantics and expected_runs (Rule 6)."""
+    from estiscore import evaluate_window_contrasts
+
+    decl_all, recs, weights, order, _ = make_fixture()
+    decl_base = copy.deepcopy(decl_all)
+    decl_base["eligibility"] = "earliest_retained"
+    decl_base["assessment_time"] = "at_first_retained_collection"
+
+    decl_bad_sem = copy.deepcopy(decl_base)
+    decl_bad_sem["upstream_run_semantics"] = "source_bootstrap_fit"
+    with pytest.raises(ValueError, match="Rule 6"):
+        evaluate_window_contrasts(decl_all, decl_bad_sem, recs, weights, order)
+
+    decl_bad_runs = copy.deepcopy(decl_base)
+    decl_bad_runs["expected_runs"] = [1]
+    with pytest.raises(ValueError, match="Rule 6"):
+        evaluate_window_contrasts(decl_all, decl_bad_runs, recs, weights, order)
+
+
+def test_multi_visit_baseline_window_identity_hand_verifiable():
+    """Hand-verifiable multi-visit baseline window check (G(w) = C(w) - E(w)):
+    1 case with scores (0.9, 0.3, 0.3) at days (0, 7, 21) vs 1 control with score 0.5 at day 0.
+    At 14 d: E(14)=1/2, C(14)=1 (G(14)=+1/2).
+    At 28 d: E(28)=1/3, C(28)=1/2 (G(28)=+1/6).
+    Hence C(28)-C(14) = -1/2 = [E(28)-E(14) = -1/6] + [G(28)-G(14) = -1/3].
+    """
+    from estiscore import evaluate_window_contrasts
+
+    recs = pd.DataFrame([
+        {"direction": "SRC_to_TGT", "model": "m1", "split": 1, "sample_id": "c1", "bootstrap_cluster": "P1", "outcome_ibd": 1, "probability": 0.9},
+        {"direction": "SRC_to_TGT", "model": "m1", "split": 1, "sample_id": "c2", "bootstrap_cluster": "P1", "outcome_ibd": 1, "probability": 0.3},
+        {"direction": "SRC_to_TGT", "model": "m1", "split": 1, "sample_id": "c3", "bootstrap_cluster": "P1", "outcome_ibd": 1, "probability": 0.3},
+        {"direction": "SRC_to_TGT", "model": "m1", "split": 1, "sample_id": "n1", "bootstrap_cluster": "P0", "outcome_ibd": 0, "probability": 0.5},
+    ])
+    order = pd.DataFrame([
+        {"target": "TGT", "sample_id": "c1", "bootstrap_cluster": "P1", "retained_order": 1, "days_since_enrollment": 0},
+        {"target": "TGT", "sample_id": "c2", "bootstrap_cluster": "P1", "retained_order": 2, "days_since_enrollment": 7},
+        {"target": "TGT", "sample_id": "c3", "bootstrap_cluster": "P1", "retained_order": 3, "days_since_enrollment": 21},
+        {"target": "TGT", "sample_id": "n1", "bootstrap_cluster": "P0", "retained_order": 1, "days_since_enrollment": 0},
+    ])
+    weights = pd.DataFrame([
+        {"direction": "SRC_to_TGT", "replicate": r, "bootstrap_cluster": pid, "weight": 1}
+        for r in range(10)
+        for pid in ("P0", "P1")
+    ])
+    base_decl = {
+        "schema_version": "1.0",
+        "direction": "SRC_to_TGT",
+        "target": "TGT",
+        "model": "m1",
+        "endpoint": "constant binary status",
+        "positive_class": "case",
+        "positive_label": 1,
+        "label_policy": "constant_within_participant",
+        "upstream_run_semantics": "single_fit",
+        "expected_runs": [1],
+        "assessment_time": "within_calendar_window_days",
+        "eligibility": "within_days_k",
+        "order_key": "days_since_enrollment",
+        "order_basis": "days since enrollment",
+        "calendar_window_days": 14,
+        "metrics": ["roc_auc"],
+        "ties": "half_credit_auroc_grouped_threshold_step_ap",
+        "point": "complete_eligible_target",
+        "draw_set": "shared_target_participant_multiplicities",
+        "expected_draws": 10,
+        "min_valid_draws": 10,
+        "one_class": "reject_draw",
+        "interval": "percentile_95",
+        "rules": [
+            {"object": "E", "evaluation_record": "specimen", "target_weighting": "equal_participants", "within_person": "retain_specimens", "across_runs": "average_run_metrics"},
+            {"object": "C", "evaluation_record": "participant", "target_weighting": "equal_participants", "within_person": "mean_probability", "across_runs": "average_run_metrics"},
+        ],
+    }
+    win_decl = copy.deepcopy(base_decl)
+    win_decl["calendar_window_days"] = 28
+
+    out = evaluate_window_contrasts(win_decl, base_decl, recs, weights, order).set_index("contrast")
+    assert abs(float(out.loc["C_window_minus_C_baseline", "point"]) - (-0.5)) <= 1e-12
+    assert abs(float(out.loc["E_window_minus_E_baseline", "point"]) - (-1.0 / 6.0)) <= 1e-12
+    assert abs(float(out.loc["C_window_minus_E_window", "point"]) - (1.0 / 6.0)) <= 1e-12
+    assert abs(float(out.loc["C_baseline_minus_E_baseline", "point"]) - 0.5) <= 1e-12
+    assert abs(float(out.loc["net_averaging_C_minus_E", "point"]) - (-1.0 / 3.0)) <= 1e-12
+

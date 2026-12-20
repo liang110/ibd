@@ -9,11 +9,12 @@ Supports:
   tie-aware leader instability, cross-object leader turnover, top-1 minus top-2 margin 95% CIs,
   and paired difference-in-differences (Delta_DID) rule-by-model interaction contrasts
 - Ordered eligibility (all_retained, earliest_retained, first_two_retained,
-  first_three_retained, within_days_k)
+  first_three_retained, within_days_k) and paired cross-window decomposition
+  (--baseline-declaration / --window-contrasts-output)
 - Shared participant-cluster bootstrap (percentile_95 and optional bca_95 with mid-p ties
   and minority-class jackknife guard)
-- Pre-scoring validation (Rules 1-7), optional
-  --weights-manifest SHA-256 verification, and --validate-only mode
+- Pre-scoring validation (Rules 1-7, including bidirectional --order target roster completeness),
+  optional --weights-manifest SHA-256 verification, and --validate-only mode
 - Near-zero tolerance guard (1e-12) for constant baselines and exact ties
 """
 from __future__ import annotations
@@ -265,6 +266,15 @@ def _validate_order_table(
     if ranks["sample_id"].duplicated().any():
         raise ValueError("Duplicated specimen-order keys (Rule 5)")
 
+    pred_sids = set(sub["sample_id"].astype(str).unique())
+    roster_sids = set(ranks["sample_id"].unique())
+    missing_from_preds = roster_sids - pred_sids
+    if missing_from_preds:
+        raise ValueError(
+            f"Prediction registry omits {len(missing_from_preds)} specimen(s) present in target order roster "
+            f"for target '{declaration['target']}' (Rule 5)"
+        )
+
     if has_order_pid:
         ranks["bootstrap_cluster"] = ranks["bootstrap_cluster"].astype(str)
         ranks = ranks.rename(columns={"bootstrap_cluster": "_order_participant_id"})
@@ -506,13 +516,15 @@ def summarize_interval(
 
         def adj_alpha(z_a: float) -> float:
             d = 1.0 - acc * (z0 + z_a)
-            if abs(d) < 1e-12:
+            if d <= 1e-12:
                 return 0.025 if z_a < 0 else 0.975
             q = float(norm.cdf(z0 + (z0 + z_a) / d))
             return min(max(q, 0.0), 1.0)
 
         a_lo = adj_alpha(float(norm.ppf(0.025)))
         a_hi = adj_alpha(float(norm.ppf(0.975)))
+        if a_lo > a_hi:
+            a_lo, a_hi = 0.025, 0.975
         lo = float(np.quantile(boot, a_lo, method="linear"))
         hi = float(np.quantile(boot, a_hi, method="linear"))
     else:
@@ -956,9 +968,196 @@ def evaluate_full(
     return pd.DataFrame(score_rows), pd.DataFrame(contrast_rows), pd.DataFrame(ranking_rows)
 
 
+def _validate_cross_window_declarations(declaration: dict, baseline_declaration: dict) -> list[str]:
+    """Validate structural compatibility between two window declarations (Rule 6)."""
+    validate_declaration(declaration)
+    validate_declaration(baseline_declaration)
+    if _declared_models(declaration) != _declared_models(baseline_declaration):
+        raise ValueError("Cross-window declarations must specify identical model lists (Rule 6)")
+    for key in (
+        "direction",
+        "target",
+        "upstream_run_semantics",
+        "expected_draws",
+        "min_valid_draws",
+        "interval",
+    ):
+        if declaration[key] != baseline_declaration[key]:
+            raise ValueError(f"Cross-window declarations disagree on '{key}' (Rule 6)")
+    if sorted(declaration["expected_runs"]) != sorted(baseline_declaration["expected_runs"]):
+        raise ValueError("Cross-window declarations disagree on 'expected_runs' (Rule 6)")
+    shared_metrics = [m for m in declaration["metrics"] if m in baseline_declaration["metrics"]]
+    if not shared_metrics:
+        raise ValueError("Cross-window declarations share no common declared metrics (Rule 6)")
+    return shared_metrics
+
+
+def evaluate_window_contrasts(
+    declaration: dict,
+    baseline_declaration: dict,
+    records: pd.DataFrame,
+    weights: pd.DataFrame,
+    order: pd.DataFrame | None,
+    n_rejected_generation_draws: int | None = None,
+) -> pd.DataFrame:
+    """Evaluate paired cross-window estimand decomposition on shared participant-cluster draws.
+
+    For two declarations sharing the same target participant roster and bootstrap multiplicities,
+    decomposes participant-level shifts across windows (w_1 vs w_0) into follow-up score shift
+    and within-participant averaging shift along run-averaged (C, E) and ensemble (D, E_B) paths:
+      C(w_1) - C(w_0) = [E(w_1) - E(w_0)] + ([C(w_1) - E(w_1)] - [C(w_0) - E(w_0)]),
+    where C(w_0) - E(w_0) == 0 identically whenever baseline w_0 is single-visit (earliest_retained).
+    """
+    if order is None:
+        raise ValueError("Cross-window contrast evaluation requires specimen-order table (--order) (Rule 5)")
+    shared_metrics = _validate_cross_window_declarations(declaration, baseline_declaration)
+    models = _declared_models(declaration)
+
+    def _collect_window_panels(decl_obj: dict):
+        frames_map: dict[str, pd.DataFrame] = {}
+        w_samples = None
+        w_people = None
+        for m in models:
+            fr = select_records_for_model(records, order, decl_obj, m)
+            smp = (
+                fr[["sample_id", "bootstrap_cluster", "outcome_ibd"]]
+                .drop_duplicates()
+                .sort_values(["bootstrap_cluster", "sample_id"])
+                .reset_index(drop=True)
+            )
+            ppl = (
+                smp[["bootstrap_cluster", "outcome_ibd"]]
+                .drop_duplicates()
+                .sort_values("bootstrap_cluster")
+                .reset_index(drop=True)
+            )
+            if w_samples is None:
+                w_samples = smp
+                w_people = ppl
+            elif not smp.equals(w_samples):
+                raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7)")
+            frames_map[m] = fr
+        return frames_map, w_samples, w_people
+
+    cur_frames, cur_samples, cur_people = _collect_window_panels(declaration)
+    base_frames, base_samples, base_people = _collect_window_panels(baseline_declaration)
+    if not cur_people.equals(base_people):
+        raise ValueError(
+            "Cross-window contrast requires identical eligible target participant sets across windows "
+            f"({len(cur_people)} vs {len(base_people)}); restrict to a common participant roster first (Rule 7)"
+        )
+
+    pid_list = cur_people["bootstrap_cluster"].tolist()
+    py = cur_people["outcome_ibd"].to_numpy(dtype=np.int64)
+    pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
+
+    cur_label = (
+        f"{declaration['eligibility']}_{declaration['calendar_window_days']}d"
+        if declaration["eligibility"] == "within_days_k"
+        else declaration["eligibility"]
+    )
+    base_label = (
+        f"{baseline_declaration['eligibility']}_{baseline_declaration['calendar_window_days']}d"
+        if baseline_declaration["eligibility"] == "within_days_k"
+        else baseline_declaration["eligibility"]
+    )
+
+    rows = []
+    for m_name in models:
+        sc_cur, jk_cur = _score_single_model_arrays(
+            declaration, cur_frames[m_name], pw_all, cur_samples, cur_people
+        )
+        sc_base, jk_base = _score_single_model_arrays(
+            baseline_declaration, base_frames[m_name], pw_all, base_samples, base_people
+        )
+
+        common = {
+            "schema_version": declaration["schema_version"],
+            "direction": declaration["direction"],
+            "model": m_name,
+            "upstream_run_semantics": declaration["upstream_run_semantics"],
+            "window_eligibility": cur_label,
+            "baseline_eligibility": base_label,
+            "n_specimens_window": int(len(cur_samples)),
+            "n_specimens_baseline": int(len(base_samples)),
+            "n_participants": int(len(cur_people)),
+            "n_runs": int(len(declaration["expected_runs"])),
+            "expected_draws": int(declaration["expected_draws"]),
+            "accepted_draws": valid_count,
+            "n_rejected_one_class_draws": rejected_count,
+            "n_rejected_generation_draws": (
+                int(n_rejected_generation_draws) if n_rejected_generation_draws is not None else pd.NA
+            ),
+        }
+
+        for obj_mean, obj_eqp, path_name in [("C", "E", "run_averaged"), ("D", "E_B", "ensemble")]:
+            if (
+                obj_mean in sc_cur
+                and obj_eqp in sc_cur
+                and obj_mean in sc_base
+                and obj_eqp in sc_base
+            ):
+                for metric in shared_metrics:
+                    c_cur = sc_cur[obj_mean][metric]
+                    e_cur = sc_cur[obj_eqp][metric]
+                    c_base = sc_base[obj_mean][metric]
+                    e_base = sc_base[obj_eqp][metric]
+
+                    terms = [
+                        (f"{obj_mean}_window_minus_{obj_mean}_baseline", c_cur - c_base),
+                        (f"{obj_eqp}_window_minus_{obj_eqp}_baseline", e_cur - e_base),
+                        (f"{obj_mean}_window_minus_{obj_eqp}_window", c_cur - e_cur),
+                        (f"{obj_mean}_baseline_minus_{obj_eqp}_baseline", c_base - e_base),
+                        (f"net_averaging_{obj_mean}_minus_{obj_eqp}", (c_cur - e_cur) - (c_base - e_base)),
+                    ]
+                    jk_terms = {}
+                    if jk_cur is not None and jk_base is not None:
+                        jc_cur = jk_cur[obj_mean][metric]
+                        je_cur = jk_cur[obj_eqp][metric]
+                        jc_base = jk_base[obj_mean][metric]
+                        je_base = jk_base[obj_eqp][metric]
+                        jk_terms = {
+                            f"{obj_mean}_window_minus_{obj_mean}_baseline": jc_cur - jc_base,
+                            f"{obj_eqp}_window_minus_{obj_eqp}_baseline": je_cur - je_base,
+                            f"{obj_mean}_window_minus_{obj_eqp}_window": jc_cur - je_cur,
+                            f"{obj_mean}_baseline_minus_{obj_eqp}_baseline": jc_base - je_base,
+                            f"net_averaging_{obj_mean}_minus_{obj_eqp}": (jc_cur - je_cur) - (jc_base - je_base),
+                        }
+
+                    for contrast_name, arr in terms:
+                        pt, bmean, lo, hi, excl0 = summarize_interval(
+                            arr, declaration["interval"], jk_terms.get(contrast_name)
+                        )
+                        rows.append(
+                            {
+                                **common,
+                                "path": path_name,
+                                "contrast": contrast_name,
+                                "metric": metric,
+                                "point": pt,
+                                "bootstrap_mean": bmean,
+                                "ci_low": lo,
+                                "ci_high": hi,
+                                "ci_excludes_zero": excl0,
+                            }
+                        )
+
+    if not rows:
+        raise ValueError(
+            "Cross-window decomposition requires objects ('C', 'E') and/or ('D', 'E_B') in both declarations (Rule 6)"
+        )
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--declaration", type=Path, required=True, help="EstiScore JSON declaration path.")
+    parser.add_argument(
+        "--baseline-declaration",
+        type=Path,
+        default=None,
+        help="Optional baseline-window JSON declaration for paired cross-window decomposition.",
+    )
     parser.add_argument("--predictions", type=Path, required=True, help="Supplied upstream prediction registry CSV.")
     parser.add_argument("--weights", type=Path, required=True, help="Shared participant-cluster weights CSV.")
     parser.add_argument(
@@ -968,13 +1167,24 @@ def main() -> None:
         help="Optional weights manifest JSON for SHA-256 verification and generation-stage rejected-draw tracking.",
     )
     parser.add_argument("--order", type=Path, default=None, help="Specimen ordering CSV (required for restricted eligibility).")
-    parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7b pre-scoring validation and exit.")
+    parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7 pre-scoring validation and exit.")
     parser.add_argument("--output", "--out", dest="output", type=Path, default=None, help="Output scores CSV path.")
     parser.add_argument("--contrasts-output", type=Path, default=None, help="Output contrasts CSV path.")
     parser.add_argument("--ranking-output", type=Path, default=None, help="Optional multi-model leader-turnover CSV path.")
+    parser.add_argument(
+        "--window-contrasts-output",
+        type=Path,
+        default=None,
+        help="Optional cross-window decomposition CSV path when --baseline-declaration is supplied.",
+    )
     args = parser.parse_args()
 
     decl = json.loads(args.declaration.read_text(encoding="utf-8"))
+    base_decl = (
+        json.loads(args.baseline_declaration.read_text(encoding="utf-8"))
+        if args.baseline_declaration is not None
+        else None
+    )
     preds_df = read_table(args.predictions)
     weights_df = read_table(args.weights)
     order_df = read_table(args.order) if args.order is not None else None
@@ -986,6 +1196,17 @@ def main() -> None:
 
     if args.validate_only:
         summary = validate_inputs(decl, preds_df, weights_df, order_df, n_rejected_generation_draws=gen_rejected)
+        if base_decl is not None:
+            if order_df is None:
+                raise ValueError("Cross-window contrast evaluation requires specimen-order table (--order) (Rule 5)")
+            _validate_cross_window_declarations(decl, base_decl)
+            base_summary = validate_inputs(
+                base_decl, preds_df, weights_df, order_df, n_rejected_generation_draws=gen_rejected
+            )
+            if summary["n_participants"] != base_summary["n_participants"]:
+                raise ValueError("Cross-window contrast requires identical eligible target participant sets (Rule 7)")
+            summary["baseline_eligibility"] = base_summary["eligibility"]
+            summary["baseline_n_specimens"] = base_summary["n_specimens"]
         print(json.dumps(summary, indent=2))
         return
 
@@ -1006,6 +1227,17 @@ def main() -> None:
     if not rankings.empty:
         out_rank = args.ranking_output or args.output.with_name(args.output.stem + "_rankings.csv")
         rankings.to_csv(out_rank, index=False)
+    if base_decl is not None:
+        win_contrasts = evaluate_window_contrasts(
+            decl,
+            base_decl,
+            preds_df,
+            weights_df,
+            order_df,
+            n_rejected_generation_draws=gen_rejected,
+        )
+        out_win = args.window_contrasts_output or args.output.with_name(args.output.stem + "_window_contrasts.csv")
+        win_contrasts.to_csv(out_win, index=False)
 
 
 if __name__ == "__main__":

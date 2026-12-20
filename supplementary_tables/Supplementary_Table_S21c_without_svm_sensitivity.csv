@@ -19,3 +19,6 @@ followup_gain_no_svm,NielsenHB_2014_to_HMP2_full,C_all_minus_earliest,5,0,5,5,7.
 followup_share_no_svm,NielsenHB_2014_to_HMP2_full,visit_shift_share_pct,5,0,5,4,70.0,88.4,%
 bss_negative_no_svm,all_13_trained_directions,specimen_B_bss_lt_0,65,43,22,0,-1.0029,0.1983,BSS
 bss_negative_no_svm,all_13_trained_directions,participant_D_bss_lt_0,65,44,21,0,-1.3726,0.1828,BSS
+ranking_turnover_no_svm,12_longitudinal_scopes,C_vs_A_leader_turnover_pct,12,10,2,0,13.75,32.7,% (n_positive = full-target leader changes)
+ranking_turnover_no_svm,12_longitudinal_scopes,D_vs_B_leader_turnover_pct,12,9,3,0,18.3,36.35,% (n_positive = full-target leader changes)
+ranking_turnover_no_svm,all_16_evaluation_scopes,B_vs_A_leader_turnover_pct,16,15,1,0,0.05,32.65,% (n_positive = full-target leader changes)
