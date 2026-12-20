@@ -1,0 +1,17 @@
+scope,prediction_direction,origin_filter,participants,specimens,draw_set,design,archive,positive_rows,zero_rows,dense_rows,replicate_ids,draw_sum,case_mass,accepted_draws,rejected_draws,S17
+HMP2_full_to_NielsenHB_2014,HMP2_full_to_NielsenHB_2014,all,318,396,1,Uniform participant bootstrap,Positive counts only,402669,233331,636000,0 to 1999,318,58 to 110,2000,0,Restrict scope draws to subtype and controls
+HMP2_full_to_NielsenHB_2014__ESP,HMP2_full_to_NielsenHB_2014,ESP,141,219,2,Uniform participant bootstrap,Positive counts only,178827,103173,282000,0 to 1999,141,60 to 102,2000,0,Restrict scope draws to subtype and controls
+HMP2_full_to_PRISM,HMP2_full_to_PRISM,all,220,220,3,Uniform participant bootstrap,Positive counts only,278498,161502,440000,0 to 1999,220,145 to 185,2000,0,Restrict scope draws to subtype and controls
+HMP2_to_NielsenHB_2014,HMP2_to_NielsenHB_2014,all,318,396,1,Uniform participant bootstrap,Positive counts only,402669,233331,636000,0 to 1999,318,58 to 110,2000,0,Restrict scope draws to subtype and controls
+HMP2_to_NielsenHB_2014__ESP,HMP2_to_NielsenHB_2014,ESP,141,219,2,Uniform participant bootstrap,Positive counts only,178827,103173,282000,0 to 1999,141,60 to 102,2000,0,Restrict scope draws to subtype and controls
+HMP2_to_PRISM,HMP2_to_PRISM,all,220,220,3,Uniform participant bootstrap,Positive counts only,278498,161502,440000,0 to 1999,220,145 to 185,2000,0,Restrict scope draws to subtype and controls
+NielsenESP_to_HMP2_full,NielsenESP_to_HMP2_full,all,130,1584,4,Uniform participant bootstrap,Positive counts only,164840,95160,260000,0 to 1999,130,86 to 118,2000,0,Restrict scope draws to subtype and controls
+NielsenESP_to_HMP2_matched,NielsenESP_to_HMP2_matched,all,105,385,5,Uniform participant bootstrap,Positive counts only,133244,76756,210000,0 to 1999,105,63 to 93,2000,0,Restrict scope draws to subtype and controls
+NielsenESP_to_PRISM,NielsenESP_to_PRISM,all,220,220,3,Uniform participant bootstrap,Positive counts only,278498,161502,440000,0 to 1999,220,145 to 185,2000,0,Restrict scope draws to subtype and controls
+NielsenHB_2014_to_HMP2,NielsenHB_2014_to_HMP2,all,105,385,6,Uniform participant bootstrap,Positive counts only,133068,76932,210000,0 to 1999,105,62 to 94,2000,0,Restrict scope draws to subtype and controls
+NielsenHB_2014_to_HMP2_full,NielsenHB_2014_to_HMP2_full,all,130,1584,4,Uniform participant bootstrap,Positive counts only,164840,95160,260000,0 to 1999,130,86 to 118,2000,0,Restrict scope draws to subtype and controls
+NielsenHB_2014_to_PRISM,NielsenHB_2014_to_PRISM,all,220,220,7,Uniform participant bootstrap,Positive counts only,278312,161688,440000,0 to 1999,220,144 to 187,2000,0,Restrict scope draws to subtype and controls
+PRISM_to_HMP2,PRISM_to_HMP2,all,105,385,5,Uniform participant bootstrap,Positive counts only,133244,76756,210000,0 to 1999,105,63 to 93,2000,0,Restrict scope draws to subtype and controls
+PRISM_to_HMP2_full,PRISM_to_HMP2_full,all,130,1584,4,Uniform participant bootstrap,Positive counts only,164840,95160,260000,0 to 1999,130,86 to 118,2000,0,Restrict scope draws to subtype and controls
+PRISM_to_NielsenHB_2014,PRISM_to_NielsenHB_2014,all,318,396,8,Uniform participant bootstrap,Positive counts only,402264,233736,636000,0 to 1999,318,58 to 107,2000,0,Restrict scope draws to subtype and controls
+PRISM_to_NielsenHB_2014__ESP,PRISM_to_NielsenHB_2014,ESP,141,219,2,Uniform participant bootstrap,Positive counts only,178827,103173,282000,0 to 1999,141,60 to 102,2000,0,Restrict scope draws to subtype and controls

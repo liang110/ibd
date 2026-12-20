@@ -1,0 +1,3 @@
+direction,model,object,specimens,participants,runs,auroc,continuous_pr_auc,step_ap,continuous_minus_step_pp
+PRISM_to_HMP2,siamcat_lasso,A,385,105,10,0.73623049548316466,0.87165493537063732,0.87235884356993032,-0.070390819929300186
+PRISM_to_HMP2,siamcat_lasso,B,385,105,10,0.73993977552696411,0.8730360364288583,0.87376190290898059,-0.072586648012229471

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
+from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -51,10 +52,12 @@ def build(root,output):
         if idx in files:
             raise ValueError(f'Duplicate table ID {idx}')
         files[idx]=p
-    if len(files)!=60 or {i[0] for i in files}!=set(range(1,22)):
-        raise ValueError('Expected 60 tables in S1–S21')
+    expected=['S1', 'S1a', 'S2a', 'S2b', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S8a', 'S9', 'S10', 'S10a', 'S10b', 'S10c', 'S10d', 'S10e',  'S11', 'S12a', 'S12b', 'S12c', 'S12d', 'S12e', 'S12f', 'S12g', 'S12h', 'S12i', 'S12j', 'S12k', 'S12l', 'S12m', 'S12n', 'S12o', 'S12p', 'S12q', 'S12r', 'S12s', 'S12t', 'S12u', 'S12v', 'S12w', 'S12x', 'S12y', 'S12z',  'S13a', 'S13b', 'S13c', 'S14a', 'S14b', 'S14c', 'S14d', 'S14e', 'S14f', 'S14g', 'S15a', 'S15b', 'S15c', 'S15d', 'S15e', 'S15f', 'S15g', 'S15h',  'S16a', 'S16b', 'S16c', 'S16d',  'S17a', 'S17b', 'S18a', 'S18b', 'S19a', 'S19b', 'S19c', 'S19d', 'S19e', 'S19f',  'S20', 'S21a', 'S21b', 'S21c', 'S21d']
+    if [f'S{n}{suffix}' for n,suffix in sorted(files)]!=expected:
+        raise ValueError('Expected 82 tables in S1–S21')
     wb=Workbook(write_only=True)
     index=wb.create_sheet('Index')
+    index.auto_filter.ref=f'A1:D{len(files)+1}'
     index.freeze_panes='B2'
     for k,w in zip('ABCD',[13,12,13,97]):
         index.column_dimensions[k].width=w
@@ -73,7 +76,8 @@ def build(root,output):
         ws.sheet_properties.tabColor='007F76' if idx[0] in (12,15) else '2A608D'
         widths=[]
         for col,title in enumerate(fields):
-            width=min(67,max(16,len(title)*.53+4,max([len(x[col]) for x in values[:90]]+[10])+2))
+            width=min(76,max(18,len(title)+4,max([len(x[col]) for x in values if not NUMBER.fullmatch(x[col])]+[10])+4))
+            if tag=='S10a' and col==3: width=83
             ws.column_dimensions[get_column_letter(col+1)].width=width
             widths.append(width)
         header(ws,fields)
@@ -83,24 +87,29 @@ def build(root,output):
             if max(map(len,v),default=0)>58:
                 lines=max(math.ceil(len(s)/(w*.83)) for s,w in zip(v,widths))
                 ws.row_dimensions[k].height=min(400,16*(1+lines))
-            ws.append([data_cell(ws,s) for s in v])
+            row=[data_cell(ws,s) for s in v]
+            if tag=='S15a':
+                cell=WriteOnlyCell(ws,value=float(v[6]))
+                cell.number_format='0.0000E+00'
+                row[6]=cell
+            ws.append(row)
         item=WriteOnlyCell(index,value=tag)
-        item.hyperlink=f"#'{tag}'!A1"
+        item.hyperlink=Hyperlink(ref=f'A{no}',location=f"'{tag}'!A1",display=tag)
         item.fill=TEAL
         item.font=Font(color='005C76',bold=True,underline='single')
-        index.append([item,len(values),len(fields),path.name])
+        index.append([item,len(values),len(fields),re.sub(r'_E\d{4}\.csv$', '_*.csv',path.name)])
     output.parent.mkdir(parents=True,exist_ok=True)
     wb.save(output)
     test=load_workbook(output,read_only=True)
-    if len(test.sheetnames)!=61:
+    if len(test.sheetnames)!=83:
         raise ValueError('Incomplete workbook')
     test.close()
-    print('Verified index and 60 table worksheets:',output)
+    print('Verified index and 82 table worksheets:',output)
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--tables',type=Path,default=Path('supplementary_tables'))
-    parser.add_argument('--output',type=Path,default=Path('results/Supplementary_Tables_S1_S21.xlsx'))
+    parser.add_argument('--output',type=Path,default=Path('results/EstiScore_BiB/EstiScore_Supplementary_Tables_S1_S21.xlsx'))
     options=parser.parse_args()
     build(options.tables,options.output)

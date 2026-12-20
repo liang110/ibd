@@ -93,7 +93,7 @@ def draw(data, out):
         top = first_top + group*(row_height*6 + group_height)
         ax.add_patch(Rectangle((1, top), width-2, group_height,
                                linewidth=0, facecolor="#EAF0F4"))
-        label(4, top+group_height/2, name + "  →  HMP2-full", 7.8, align="left", bold=True)
+        label(4, top+group_height/2, name + "  →  HMP2-full     (n = 130)", 7.8, align="left", bold=True)
         start = top+group_height
         for k in range(1, 6):
             py = start + row_height*k

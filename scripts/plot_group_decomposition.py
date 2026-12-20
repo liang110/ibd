@@ -47,24 +47,25 @@ def main():
     n=read('n').set_index(['direction','model','term','comparison'])
     o=read('o').query('direction==@esp and model==@l2')
     v=m.sort_index().loc[esp,l2]
-    f=plt.figure(figsize=(7.15,6.97),facecolor='white')
-    title(f,'a','From first scores to personal means',.008,.965)
+    f=plt.figure(figsize=(7.44,7.14),facecolor='white')
+    title(f,'a','Nielsen-ESP L2 in HMP2',.008,.965)
     ax=f.add_axes([.086,.753,.366,.159])
     for name,lab,col,mark,off in [('both','Both groups',ink,'s',.005),
                                   ('control','Controls only',teal,'o',.0045),('case','Cases only',orange,'^',-.009)]:
         y=np.r_[v.loc['first','point_pp'],v.loc[name+'_specimens','point_pp'],v.loc[name+'_mean','point_pp']]/100
-        ax.plot([0,1,2],y,color=col,marker=mark,ms=4)
+        ax.plot([0,1,2],y,color=col,ls="none",marker=mark,ms=4)
         ax.text(2.10,y[-1],f'{y[-1]:.3f}',va='center',color=col,weight='bold',fontsize=7.2)
     for ix,(label,col,mk) in enumerate([('Both',ink,'s'),('Controls',teal,'o'),('Cases',orange,'^')]):
         ax.plot(.018+ix*.345,1.125,mk,color=col,ms=3.6,transform=ax.transAxes,clip_on=False)
         ax.text(.055+ix*.345,1.125,label,va='center',transform=ax.transAxes,fontsize=7.0)
-    ax.text(.04,.609,f"{v.loc['first','point_pp']/100:.3f}",ha='left',va='top',fontsize=7)
-    ax.set_xticks([0,1,2],['First','All, weighted','Means'])
+    ax.text(.08,.617,f"{v.loc['first','point_pp']/100:.3f}",ha='left',va='top',fontsize=7)
+    ax.set_xticks([0,1,2],['First','Weighted visits','Means'])
     ax.set(ylim=(.596,.721),xlim=(-.1,2.55),ylabel='AUROC',yticks=[.6,.63,.66,.69,.72])
     ax.grid(axis='y',color=grid,lw=.5);ax.set_axisbelow(True)
     title(f,'b','Window and averaging components',.503,.965)
     ax=f.add_axes([.622,.753,.349,.159])
     clean(ax)
+    ax.axhspan(1.73,4.48,facecolor="#E8F4F2",zorder=-4)
     for i,(name,col,mark) in enumerate([('',ink,'s'),('control_',teal,'o'),('case_',orange,'^')]):
         for j,term in enumerate(['window','averaging']):
             y=6-i*2.4-j
@@ -82,38 +83,47 @@ def main():
     ax.grid(axis='y',color=grid,lw=.5);ax.set_axisbelow(True);ax.axhline(0,color=ink,lw=.65)
     ax.text(1,34,'204 gained, 46 lost',size=7.5,weight='bold',va='top')
     ax.text(1,26,'158 net / 2,781 pairs',size=7.3,va='top')
-    title(f,'d','Repeat sampling in 111 participants',.503,.642)
-    ax=f.add_axes([.628,.444,.344,.154]);clean(ax)
-    for i,src in enumerate([esp,prism,full]):
+    title(f,'d','Control follow-up in 111 repeat donors',.495,.647)
+    ax=f.add_axes([.645,.452,.305,.151]);clean(ax)
+    for i,(src,model) in enumerate([(esp,l2),(prism,l2),(full,l2),(full,mlp)]):
         for jj,(comp,col,mark) in enumerate([('two_vs_first',blue,'s'),('all_vs_first',teal,'o')]):
-            row=n.loc[src,l2,'control',comp]
-            point(ax,row,2-i+.14-jj*.28,col,mark)
-    ax.set(yticks=[2,1,0],yticklabels=['Nielsen-ESP','PRISM','Nielsen-full'],xlim=(-3.8,14.3),
-           ylim=(-.44,2.76),xticks=[-3,0,3,6,9,12],xlabel='AUROC difference from first (pp)')
-    for x,lab,col,mark in [(-2.9,'First two',blue,'s'),(5,'All visits',teal,'o')]:
-        ax.plot(x,2.58,mark,ms=4,c=col);ax.text(x+.7,2.58,lab,va='center',fontsize=7.3)
-    title(f,'e','Who contributes follow-up? Paired changes from the same first scores',.008,.341)
+            row=n.loc[src,model,'control',comp]
+            point(ax,row,3-i+.16-jj*.32,col,mark)
+        delta=n.loc[src,model,'control','all_vs_two'].point_pp
+        ax.text(16.1,3-i,f'{delta:+.2f}'.replace('-','−'),ha='left',va='center',color=ink,fontsize=7)
+    ax.text(17.9,3.87,'All − 2',ha='center',va='center',fontsize=7)
+    ax.set(yticks=[3,2,1,0],yticklabels=['Nielsen-ESP L2','PRISM L2','Nielsen-full L2','Nielsen-full MLP'],xlim=(-14.4,15.5),
+           ylim=(-.50,3.65),xticks=[-12,-6,0,6,12],xlabel='AUROC difference from first (pp)')
+    for x,lab,col,mark in [(-12,'First two',blue,'s'),(2,'All visits',teal,'o')]:
+        ax.plot(x,3.87,mark,ms=4,c=col,clip_on=False);ax.text(x+1.05,3.87,lab,va='center',fontsize=7.4)
+    title(f,'e','Changes from first specimens in 130 participants',.008,.342)
+    z=read('s').query("source=='Nielsen-full' & path=='C' & model=='L2_minus_MLP'").set_index('term')
+    paired=['joint','case_only','first_total','first_window','first_averaging','interaction']
     terms=['joint','case','control','control_window','control_averaging','interaction']
-    labels=['Both groups','Cases only','Controls only','Window','Averaging','Interaction']
-    for i,(src,model,lab) in enumerate([(esp,l2,'Nielsen-ESP  /  L2'),(full,l2,'Nielsen-full  /  L2'),(full,mlp,'Nielsen-full  /  MLP')]):
-        ax=f.add_axes([.157+i*.28,.069,.262,.222])
+    labels=['Both groups','Cases only','Controls only','    Window','    Averaging','Interaction']
+    for i,(src,model,lab) in enumerate([(esp,l2,'Nielsen-ESP L2'),(full,l2,'Nielsen-full L2'),(full,mlp,'Nielsen-full MLP'),(None,None,'L2 − MLP')]):
+        ax=f.add_axes([.142+i*.216,.095,.203,.19])
         clean(ax)
         ax.axhspan(1.5,4.47,facecolor='#E8F4F2',zorder=-4)
-        ax.set_title(lab,weight='bold',color=ink,pad=5)
-        ax.set(ylim=(.45,6.6),xlim=(-16,30),yticks=range(6,0,-1),xticks=[-10,0,10,20])
+        ax.set_title(lab+(f"\nFirst AUROC {m.loc[src,model,'first'].point_pp/100:.3f}" if src else '\nNielsen-full'),size=7.0,weight='bold',color=ink,pad=3)
+        ax.set(ylim=(.45,6.6),xlim=(-16,34),yticks=range(6,0,-1),xticks=[-10,0,10,20])
         ax.set_yticklabels(labels if i==0 else ['']*6)
         if not i:
             for j,txt in enumerate(ax.get_yticklabels()):
                 if j in [3,4]:txt.set_color(teal)
                 if j==2:txt.set_weight('bold')
         for j,term in enumerate(terms):
-            k=m.loc[src,model,term]
+            k=m.loc[src,model,term] if src else z.loc[paired[j]]
             col=[ink,orange,teal,teal,teal,muted][j]
             point(ax,k,6-j,col,['s','^','o','D','D','s'][j])
-            ax.text(29.7,6-j,f'{k.point_pp:+.2f}'.replace('-','−'),fontsize=7.5,ha='right',
+            ax.text(33.9,6-j,f'{k.point_pp:+.2f}'.replace('-','−'),fontsize=7,ha='right',
                     va='center',color=col,weight='bold' if j==2 else 'normal')
-    f.text(.57,.014,'AUROC difference (percentage points) with paired 95% intervals',ha='center',size=8)
+    f.text(.57,.048,'AUROC difference (pp) with paired 95% intervals',ha='center',size=7.8)
+    def fmt(term):
+        r=z.loc[term]
+        return f"{r.point_pp:+.2f} [{r.lo_pp:.2f}, {r.hi_pp:.2f}]"
+    f.text(.5,.010,'Nielsen-full, L2 minus MLP      Controls only   '+fmt('first_total')+'      Averaging   '+fmt('first_averaging'),
+           ha='center',size=8.2,weight='bold',color=teal)
     f.savefig(args.output,dpi=600)
 if __name__=='__main__':
     main()
-

@@ -4,7 +4,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy.special import expit, logit
-from scipy.stats import rankdata
+
+if __package__:
+    from .rescore_sensitivities import orientation
+else:
+    from rescore_sensitivities import orientation
+
 
 def log_odds(x):
     return logit(np.clip(x, 1e-6, 1-1e-6))
@@ -39,11 +44,6 @@ def check_calibration(p, table):
     print('Calibration verified for',len(results),'panels')
 
 
-def calc(scores,y):
-    n=y.sum()
-    return (rankdata(scores)[y].sum()-n*(n+1)/2)/(n*(y.size-n))
-
-
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--registry', required=True, type=Path)
@@ -59,16 +59,9 @@ def main():
     paired=a.merge(raw,on=['direction','model','split','sample_id'],validate='one_to_one',suffixes=('_group','_base'))
     if len(paired)!=len(a) or (paired.outcome_ibd_group!=paired.outcome_ibd_base).any():
         raise ValueError('Specimen or outcome mismatch')
-    rows=[]
-    for (direction,seed),df in paired.groupby(['direction','split']):
-        y=df.outcome_ibd_group.values.astype(bool)
-        x=df.probability_base.values
-        q=df.probability_group.values
-        rows.append([direction,seed,len(x),calc(x,y),calc(q,y),np.corrcoef(rankdata(x),rankdata(q))[0,1]])
-    df=pd.DataFrame(rows,columns=['direction','run','specimens','benchmark_auroc','grouped_auroc','spearman'])
     args.output.mkdir(exist_ok=True,parents=True)
-    df.to_csv(args.output/'Supplementary_Table_S21d_svm_rank_orientation.csv',index=False,float_format='%.14g')
-    print(df.groupby('direction')[['benchmark_auroc','grouped_auroc']].mean())
+    orientation(p, z, args.output)
+
+
 if __name__=='__main__':
     main()
-

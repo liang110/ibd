@@ -84,7 +84,58 @@ Rscript export_siamcat_to_estiscore.R \
   siamcat_predictions.csv siamcat_order.csv
 ```
 
+## Reproducing the study tables
+
+The [table index](supplementary_tables/README.md) lists all 82 tables. The workbook builder writes the same data and index to `results/EstiScore_BiB/EstiScore_Supplementary_Tables_S1_S21.xlsx`. The index and CSV headings distinguish probabilities, percentages and differences in percentage points. For an independent check of the three model panels and their paired comparisons, use Tables S10d and S10e. The observed row has identifier 0. Each remaining row represents one joint draw. Row numbers index the jointly sorted scores, not the replicate identifiers of the individual weight files.
+
+```sh
+python scripts/paired_score_tables.py --output results/paired_scores
+python -m pytest -q tests/test_tables_consistency.py tests/test_paired_score_tables.py tests/test_publication_outputs.py
+```
+
+With the study files listed in S10a, the following commands compute the probability and sampling diagnostics. The last command uses HMP2 visit counts and the R4 simulation design. Its run-level arrays contain simulated estimates, percentile limits and BCa limits for A, E and E minus A. S15b uses independent Monte Carlo targets for all metrics. S15h uses analytic AUROC targets for the three designs with independent run errors, checked on the same intervals. Neither simulation file contains participant predictions.
+
+```sh
+python scripts/score_scale_diagnostics.py --registry inputs/master_prediction_registry.csv.gz
+python scripts/r4_reference.py --registry inputs/master_prediction_registry.csv.gz
+```
+
+- [Weight storage, zero counts and subtype comparisons](docs/study_weights.md) covers S10b and S17. In the S17a filename, stratification identifies the diagnostic groups being evaluated. The bootstrap mass varies within each group.
+- [Seed controls, site subsets, Table 4 intervals and training output comparisons](docs/SENSITIVITY_TABLES.md) covers S9, S10c, S16d and S18b.
+- [Means, medians, scale, visit counts and source selection](docs/control_sensitivities.md) covers S12w–z. The generator and the separate sorted-score check read specimen probabilities. S19f compares all six primary classifiers across three sources.
+- For S15f, sample whole observed prediction profiles. The 18 rows include the case-only and interaction contrasts. Every comparison uses shared participant multiplicities within a resample.
+
+Full prediction files and linked clinical inputs are separate from these aggregate tables. Consult the study access terms and contact the corresponding authors for the analysis-specific inputs. The code manifest covers the scoring and analysis files, example inputs and result CSVs. Participant data governed by the source studies should stay outside the repository.
+
 ## Reproducing Figure 4
+
+Run `python scripts/verify_analysis_manifest.py` to verify the code, example data and publication tables against [the analysis manifest](docs/analysis_manifest.json). Text in that manifest uses LF line endings for portability. In contrast, the SHA-256 values in Table S10a identify the bytes used for scoring. In particular, the bundled `order_hmp2_full.csv` had CRLF line endings on the analysis system. The names `combined_tuning.csv` and `combined_predictions.csv` in S10a refer to the training exports. The input checker accepts a single file ending with each of these names.
+
+### Paired comparison of the three panels
+
+Run from the repository root in the reader environment.
+
+~~~sh
+python scripts/reproduce_figure4.py
+python examples/cross_window_demo/run_paired_paths.py --verify supplementary_tables
+~~~
+
+The first command checks 57 observed estimates and paired endpoints in S12m and S12s for Nielsen-ESP L2, Nielsen-full L2 and Nielsen-full MLP. It reads 21 aggregate AUROCs per row in [figure4_scores.csv.gz](examples/cross_window_demo/figure4_scores.csv.gz). The first data row is the observed cohort. The remaining 2,000 rows are jointly sorted bootstrap results. Columns in the same row share one participant draw, so the program can calculate model differences **before** taking quantiles. The columns are the three model prefixes ESP_L2, full_L2 and full_MLP, each with first, control_mean, case_mean, both_mean, both_specimens, control_specimens and case_specimens. Values are AUROCs on the 0–1 scale, averaged over ten runs. In the output scores are multiplied by 100 and changes are in percentage points.
+
+The second command works from the included specimen predictions for Nielsen-ESP L2. To recompute the three model columns and the paired comparison from specimen predictions, pass the study registry to the first command. The registry and clinical files are separate inputs. Full digests and key definitions appear in S10a. No participant identifiers or individual predictions occur in the aggregate draw file.
+
+~~~sh
+python scripts/reproduce_figure4.py --registry inputs/master_prediction_registry.csv.gz
+python examples/cross_window_demo/run_paired_paths.py --registry inputs/master_prediction_registry.csv.gz --verify supplementary_tables
+python examples/cross_window_demo/verify_sorted_paths.py --archive inputs
+python scripts/paired_empirical_coverage.py --registry inputs/master_prediction_registry.csv.gz
+python scripts/benchmark_fraction.py
+python scripts/study_inputs.py --ssot inputs --results inputs
+~~~
+
+[Paired paths](examples/cross_window_demo/PAIRED_PATHS.md) describes S12s–v. [Cohort strata](docs/strata.md) documents S2a, S6, S12f and S19e. [Sensitivity analyses](docs/sensitivity_analysis.md) covers S8a, S13a, S16c, S19c,d and S21b,d. In S15f, the outer population consists of whole observed HMP2 prediction profiles. Each sample of 130 has its own 2,000 inner draws. Coverage concerns that empirical distribution. It does not estimate performance in a new centre. S15g provides class-specific counts for the W4 simulation.
+
+### First and all visits
 
 Use Python 3.10 or later from the repository root. Install the evaluator and its numerical dependencies with `python -m pip install -e .`. The bundled example contains 1,584 retained HMP2 specimens from 103 cases and 27 controls, with ten runs of L2 logistic regression trained on Nielsen-ESP. Its specimen order, participant multiplicities and compressed predictions are checked against `demo_checksums.json` before scoring.
 
@@ -111,11 +162,13 @@ The one-group comparisons use the recorded diagnoses to analyse a retrospective 
 
 ### Full panel, site analysis and interval coverage
 
-The two figures and workbook below can be built directly from the included summary tables. Plotting and spreadsheet export require `matplotlib` and `openpyxl`.
+The figures and workbook below can be built directly from the included summary tables. Plotting and spreadsheet export require `matplotlib` and `openpyxl`.
 
 ```bash
 python scripts/plot_group_decomposition.py --output Figure4.png
 python scripts/draw_panel.py --tables supplementary_tables --output FigureS6.png
+python scripts/plot_rankings.py --tables supplementary_tables --out results/figures
+python scripts/plot_aggregation.py --output FigureS7.pdf
 python scripts/build_supplementary_workbook.py
 ```
 
@@ -129,7 +182,7 @@ python scripts/check_calibration.py --registry REGISTRY.csv.gz --platt PLATT.csv
 python scripts/simulate_group_coverage.py --output results/group_coverage.csv
 ```
 
-The panel script writes Tables S12j,k,m–o. The three site files contain S12p (site and subtype), S12q (paired scores and calprotectin) and S12r (paired L2 minus MLP contrasts). The cohort script reconstructs the exact specimen matches in S2a and computes S18a. The calibration script checks all 208 combinations in S19a and produces S21d. The simulation reproduces the 32 cells of S15e with the empirical class-specific visit-count distributions from the bundled data. The reported analysis used Python 3.12, NumPy 2.3.5 and pandas 3.0.1. Output aggregation uses the clinical fields described in Supplementary Note S7.
+The panel script writes Tables S12j,k,m–o. The three site files contain S12p (site and subtype), S12q (paired scores and calprotectin) and S12r (paired L2 minus MLP contrasts). The cohort script reconstructs the exact specimen matches in S2a and computes S18a. The calibration script checks all 208 combinations in S19a. The sensitivity script generates S21d from the SVM exports. The simulation reproduces the 32 cells of S15e with the empirical class-specific visit-count distributions from the bundled data. The reported analysis used Python 3.12, NumPy 2.3.5 and pandas 3.0.1. Output aggregation uses the clinical fields described in Supplementary Note S7.
 
 The original cohort data remain subject to their providers' access terms. Do not put patient-level metadata or full registries in the publication table directory.
 
@@ -142,7 +195,7 @@ The original cohort data remain subject to their providers' access terms. Do not
 - `example_declaration.json` / `example_multimodel_declaration.json`: Single-model and multi-model EstiScore declaration templates.
 - `examples/minimal_demo/`: Self-contained synthetic multi-visit demo with expected reference outputs.
 - `examples/cross_window_demo/` contains the Nielsen-ESP L2 example for joint and group-specific analyses of HMP2.
-- `supplementary_tables/` contains four main tables and 60 supplementary tables in groups S1–S21. The workbook has 61 sheets including the index.
+- `supplementary_tables/` contains four main tables and 82 supplementary tables in groups S1–S21. The workbook has 83 sheets including the index.
 - `tests/test_estiscore_protocol.py`: Automated verification suite covering exact-rational dyadic and non-dyadic R=3 parity, `AP_std(0.5)` prevalence invariance, `brier_skill_score`, single-visit collapse (`A = E = C`, `B = E_B = D`), `R = 1` collapse, `within_days_k` window-aligned & stratified weights, `bca_95` minority-class guard and stratified-weight warning, permutation-invariant multi-model ranking + top-2 margin CIs + `Delta_DID`, all pre-scoring Rules 1-7, leading-zero ID preservation, mandatory SHA-256 manifest checks, and CLI end-to-end execution.
 - `src/ibd_microbiome_framework/` & `scripts/`: Upstream CLR compositional preprocessing (`CLR -> StandardScaler -> mutual_info_classif`), participant-grouped cross-cohort benchmark training, and reproducibility utilities. Cohort matrices and metadata must be obtained under the original providers' access terms (HMP2/IBDMDB, Franzosa/PRISM, NielsenHB_2014).
 

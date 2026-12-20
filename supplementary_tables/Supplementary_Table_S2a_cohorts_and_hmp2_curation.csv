@@ -1,29 +1,34 @@
 Table_Part,Cohort_or_Stage,Specimens,Participants,CD_spec_part,UC_spec_part,Ctrl_spec_part,Baseline_AP_shift_pp,Notes,Section,Scope_or_Stage,Detail
-HMP2_curation,Stage 1: Raw HMP2 metagenomic profiles,1638.0,130.0,750 / 65,459 / 38,429 / 27,5.42,All MetaPhlAn 3 stool taxonomic profiles in HMP2 (578 s__ species),,,
-HMP2_curation,Stage 2: Distinct stool collections,1595.0,130.0,736 / 65,445 / 38,414 / 27,5.19,Removes 43 duplicate technical/re-sequenced profiles,,,
-HMP2_curation,Stage 3: HMP2-full (non-zero 126-taxon mass),1584.0,130.0,734 / 65,438 / 38,412 / 27,5.24,Removes 11 zero-mass collections across the 126 shared species,,,
-HMP2_curation,Stage 4a: Metabolomics-matched collections,388.0,105.0,181 / 49,102 / 30,105 / 26,2.3,Exact External ID match to 546 stool metabolomics records. Of 158 unmatched records 74 have no metagenomic collection and 84 have a different ID for the same collection.,,,
-HMP2_curation,Stage 4b: HMP2-matched (analyzed matched panel),385.0,105.0,179 / 49,102 / 30,104 / 26,2.25,Removes 3 zero-mass collections from Stage 4a,,,
-Cohort_demographics,HMP2-matched (105 participants),385.0,105.0,179 / 49,102 / 30,104 / 26,2.25,Median age 21.0 [14.0-40.25] yr (48.1% pediatric <18); 52F/53M; 5 US sites; calprotectin 26.0 [15.6-187.8] ug/g (n=64 first-matched),,,
-Cohort_demographics,PRISM (220 participants),220.0,220.0,88 / 88,76 / 76,56 / 56,0.0,Median age 38.0 [29.0-58.0] yr; sex/BMI unavailable in source file; calprotectin 64.0 [20.9-211.3] ug/g (n=153); US discovery 155 + Dutch validation 65,,,
-Cohort_demographics,Nielsen-full (318 participants),396.0,318.0,21 / 13,127 / 69,248 / 236,-11.59,"Median age 50.0 [41.25-59.0] yr; 176F/142M; BMI 25.72 [22.67-31.30]; ESP 141 (82 IBD, 59 ctrl) + DNK 177 (0 IBD, 177 ctrl)",,,
-,,,,,,,,,Covariate_and_Recruitment,HMP2-full / HMP2-matched,"Symptomatic non-IBD endoscopy controls (27 / 26); age median 21 yr (48% pediatric), sex balanced, fecal calprotectin/HBI/SCCAI/antibiotics available, BMI missing on MG rows; public IDs de-identified so MGH overlap with PRISM cannot be excluded from metadata alone."
-,,,,,,,,,Covariate_and_Recruitment,PRISM,"US MGH GI-clinic discovery (155: 121 IBD, 34 non-IBD GI-clinic controls) + Dutch NLIBD/LifeLines DEEP validation (65: 43 IBD, 22 population controls); age median 38 yr; fecal calprotectin/antibiotics/steroids/mesalamine/immunosuppressants available; sex, BMI, HBI/SCCAI unavailable in public matrix."
-,,,,,,,,,Covariate_and_Recruitment,Nielsen-ESP (Primary) & Nielsen-full,"Spain (ESP, 141: 82 IBD [13 CD, 69 UC], 59 controls; 219 specimens) + Denmark (DNK, 177 single-visit controls only); age median 50 yr, sex & BMI available, fecal calprotectin/HBI/SCCAI unavailable; antibiotics recorded only for DNK (0/177), NA for ESP."
-,,,,,,,,,Taxonomy_Provenance,MetaPhlAn 3 vs MetaPhlAn 2,"HMP2 curated species abundance matrix (578 s__ species, 61 CAG species, Blautia obeum present; 468 shared with Nielsen) and Nielsen curatedMetagenomicData (614 s__ species, 82 CAG) use MetaPhlAn 3 nomenclature; PRISM (201 features, 25 _unclassified, Ruminococcus obeum) uses MetaPhlAn 2 (Franzosa 2019). Exact canonical intersection = 126 species; 5 curated MP2->MP3 synonyms identified in Table S19b."
-,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_to_PRISM,HMP2-matched -> PRISM | Core matched (1/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_HMP2,PRISM -> HMP2-matched | Core matched (2/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_to_NielsenHB_2014,HMP2-matched -> Nielsen-full | Core matched / DNK-confounded target (3/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_to_NielsenHB_2014__ESP,HMP2-matched -> Nielsen-ESP | Nested Spain-only target scope (14/16)
-,,,,,,,,,Canonical_16_Scopes_Directory,NielsenHB_2014_to_HMP2,Nielsen-full -> HMP2-matched | Core matched / DNK-confounded source (4/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_NielsenHB_2014,PRISM -> Nielsen-full | Core matched / DNK-confounded target (5/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_NielsenHB_2014__ESP,PRISM -> Nielsen-ESP | Nested Spain-only target scope (15/16)
-,,,,,,,,,Canonical_16_Scopes_Directory,NielsenHB_2014_to_PRISM,Nielsen-full -> PRISM | Core matched / DNK-confounded source (6/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_full_to_PRISM,HMP2-full -> PRISM | Untruncated HMP2 source (7/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_HMP2_full,PRISM -> HMP2-full | Untruncated HMP2 target (8/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_full_to_NielsenHB_2014,HMP2-full -> Nielsen-full | Untruncated HMP2 -> DNK-confounded target (9/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_full_to_NielsenHB_2014__ESP,HMP2-full -> Nielsen-ESP | Nested Spain-only target scope (16/16)
-,,,,,,,,,Canonical_16_Scopes_Directory,NielsenHB_2014_to_HMP2_full,Nielsen-full -> HMP2-full | DNK-confounded source -> untruncated HMP2 (10/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,NielsenESP_to_PRISM,Nielsen-ESP -> PRISM | Spain-only primary source (11/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,NielsenESP_to_HMP2_matched,Nielsen-ESP -> HMP2-matched | Spain-only primary source (12/13)
-,,,,,,,,,Canonical_16_Scopes_Directory,NielsenESP_to_HMP2_full,Nielsen-ESP -> HMP2-full | Spain-only primary source (13/13)
+HMP2_curation,All HMP2 metagenomic profiles,1638,130,750 / 65,459 / 38,429 / 27,5.42,Stool profiles before selection of one profile per collection.,,,
+HMP2_curation,Distinct stool collections,1595,130,736 / 65,445 / 38,414 / 27,5.19,One metagenome per collection. 43 technical or repeat profiles excluded. See Methods S1 for the selection rule.,,,
+HMP2_curation,HMP2-full,1584,130,734 / 65,438 / 38,412 / 27,5.24,Positive mass across 126 shared taxa. 11 collections lacked shared taxa.,,,
+HMP2_curation,Metabolomics matches before the mass screen,388,105,181 / 49,102 / 30,105 / 26,2.3,Exact External ID matches to 546 metabolomics records. 74 lacked a metagenomic collection and 84 shared a collection key but had a different External ID.,,,
+HMP2_curation,HMP2-matched,385,105,179 / 49,102 / 30,104 / 26,2.25,Exact matches with positive mass across the shared taxa. 3 matched collections lacked shared taxa.,,,
+HMP2_curation,HMP2-full-105,1538,105,703 / 49,428 / 30,407 / 26,1.7,All retained metagenomes from participants in HMP2-matched.,,,
+HMP2_curation,Outside HMP2-full-105,46,25,31 / 16,10 / 8,5 / 1,6.87,All retained metagenomes from other participants. 19 cases provided one specimen each.,,,
+Cohort_demographics,HMP2-full,1584,130,734 / 65,438 / 38,412 / 27,5.24,"Age at consent in years, median [IQR] 21.5 [15, 39.25] among 124 with age data. 58/124 aged <18. 64/130 female.",,,
+Cohort_demographics,HMP2-matched,385,105,179 / 49,102 / 30,104 / 26,2.25,"Age at consent in years, median [IQR] 21 [14, 40.25] among 104 with age data. 50/104 aged <18. 52/105 female. First matched specimen calprotectin in µg/g, median [IQR] 26.0 [15.6, 187.8] among 64 with a measurement.",,,
+Cohort_demographics,PRISM,220,220,88 / 88,76 / 76,56 / 56,0,"Median age 38.0 [29.0, 58.0] years. Calprotectin 64.0 [20.9, 211.3] µg/g (n = 153).",,,
+Cohort_demographics,Nielsen-full,396,318,21 / 13,127 / 69,248 / 236,-11.59,"Median age 50.0 [41.25, 59.0] years. 176/318 female. Median BMI 25.72 [22.67, 31.30] kg/m².",,,
+Cohort_demographics,Nielsen-ESP,219,141,21 / 13,127 / 69,71 / 59,-9.42,Spanish subset of Nielsen-full. The Danish participants all contributed a single control specimen.,,,
+,,,,,,,,,Covariate_and_Recruitment,Column definitions,Subtype counts give specimens / participants. The AP baseline shift in percentage points is 100 times the participant case fraction minus 100 times the specimen case fraction. Quartiles describe observed values.
+,,,,,,,,,Covariate_and_Recruitment,HMP2-full and HMP2-matched,"Five US sites. Non-IBD controls came from clinical and endoscopy services. Faecal calprotectin, HBI, SCCAI and antibiotic data have varying completeness. Public identifiers cannot establish whether MGH participants also enrolled in PRISM."
+,,,,,,,,,Covariate_and_Recruitment,PRISM,"US discovery at MGH (121 cases, 34 gastroenterology clinic controls) and Dutch validation in NLIBD and LifeLines DEEP (43 cases, 22 population controls). The source matrix reports calprotectin, antibiotics, steroids, mesalamine and immunosuppressants. Sex, BMI, HBI and SCCAI are unavailable."
+,,,,,,,,,Covariate_and_Recruitment,Nielsen-full and Nielsen-ESP,"Spain contributed 82 cases and 59 controls. Denmark contributed 177 controls. Antibiotic records cover Denmark only. Calprotectin, HBI and SCCAI are unavailable."
+,,,,,,,,,Taxonomy_Provenance,Species labels,"MetaPhlAn 3 HMP2 and Nielsen profiles contain 578 and 614 species, respectively, with 468 shared labels. The PRISM MetaPhlAn 2 matrix contains 201 features. The three-way intersection has 126 species (Table S2b). Table S19b lists five additional synonym pairs."
+,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_to_PRISM,HMP2-matched to PRISM. Core transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_to_NielsenHB_2014,HMP2-matched to Nielsen-full. Core transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_HMP2,PRISM to HMP2-matched. Core transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_NielsenHB_2014,PRISM to Nielsen-full. Core transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,NielsenHB_2014_to_HMP2,Nielsen-full to HMP2-matched. Core transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,NielsenHB_2014_to_PRISM,Nielsen-full to PRISM. Core transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_full_to_NielsenHB_2014,HMP2-full to Nielsen-full. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_full_to_PRISM,HMP2-full to PRISM. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,NielsenESP_to_HMP2_full,Nielsen-ESP to HMP2-full. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,NielsenESP_to_HMP2_matched,Nielsen-ESP to HMP2-matched. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,NielsenESP_to_PRISM,Nielsen-ESP to PRISM. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,NielsenHB_2014_to_HMP2_full,Nielsen-full to HMP2-full. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_HMP2_full,PRISM to HMP2-full. Additional transfer.
+,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_to_NielsenHB_2014__ESP,HMP2-matched to Nielsen-ESP. Nested target in HMP2_to_NielsenHB_2014.
+,,,,,,,,,Canonical_16_Scopes_Directory,PRISM_to_NielsenHB_2014__ESP,PRISM to Nielsen-ESP. Nested target in PRISM_to_NielsenHB_2014.
+,,,,,,,,,Canonical_16_Scopes_Directory,HMP2_full_to_NielsenHB_2014__ESP,HMP2-full to Nielsen-ESP. Nested target in HMP2_full_to_NielsenHB_2014.

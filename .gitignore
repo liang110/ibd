@@ -29,3 +29,5 @@ data/private/
 !examples/cross_window_demo/order_hmp2_full.csv
 !examples/cross_window_demo/expected_cross_window_decomposition.csv
 !examples/cross_window_demo/expected_group_decomposition.csv
+!data/controls/repeated_leakage_metrics.csv
+!data/controls/synthetic_control_metrics.csv

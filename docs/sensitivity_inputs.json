@@ -1,0 +1,37 @@
+{
+  "siamcat": {
+    "filename": "siamcat_reference_predictions.csv",
+    "rows": 13970,
+    "sha256": "e7f1ec7243c7bb8866c67979a7206530a8a7e7bd62cc1d3120fb60be50307ce0"
+  },
+  "registry": {
+    "filename": "master_prediction_registry.csv.gz",
+    "rows": 638000,
+    "sha256": "44165c82ea889d743182942edf563b47450668dd3fcd6763c79cf24c45ca835f"
+  },
+  "platt": {
+    "filename": "c3_predictions.csv",
+    "rows": 210430,
+    "sha256": "766b8111e434e0a3922ec1d32b9e783e35837844005dfd4e29a30e6c91442197"
+  },
+  "weights": {
+    "filename": "master_shared_weights_2000.csv.gz",
+    "rows": 3751965,
+    "sha256": "096c09436bfb952893442545ac8a6632ebaf7259bec3067f1fb3809ae41227d5"
+  },
+  "balanced": {
+    "filename": "b2_4a_balanced_xgb_predictions.csv.gz",
+    "rows": 26180,
+    "sha256": "0d1831e84b9996d49d12f959d3360c6c3be37331ddb340eadf7b0256025c9ebb"
+  },
+  "closure": {
+    "filename": "c2_predictions.csv",
+    "rows": 160160,
+    "sha256": "9db5afbc2ed4f72f60d5e693fe343ae66e2aef5227c29a34037afa6a470d93fe"
+  },
+  "extended": {
+    "filename": "b2_4b_other127_ext_predictions.csv.gz",
+    "rows": 223520,
+    "sha256": "5a348d511cf6350c2d849c8844f1ec9b7e229c09d02ae657a092d5b59b6c64d0"
+  }
+}
