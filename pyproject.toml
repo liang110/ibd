@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "estiscore"
 version = "1.0.0"
-description = "EstiScore: declarative estimand-aware post-fit evaluation framework for repeated-sample cross-cohort microbiome predictions"
+description = "Task-aligned evaluation of repeated predictions across cohorts"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -17,9 +17,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-benchmark = ["scikit-learn>=1.4", "xgboost>=2.0", "pyyaml>=6.0"]
-third-cohort = ["rdata>=1.0", "xarray>=2024.1"]
-dev = ["pytest>=8.0", "ruff>=0.5"]
+study = ["openpyxl>=3.1"]
+dev = ["pytest>=8.0", "openpyxl>=3.1"]
 
 [project.scripts]
 estiscore = "estiscore:main"
@@ -27,29 +26,16 @@ generate-cluster-weights = "generate_cluster_weights:main"
 
 [tool.setuptools]
 py-modules = ["estiscore", "generate_cluster_weights"]
-packages = [
-  "ibd_microbiome_framework",
-  "ibd_microbiome_framework.data",
-  "ibd_microbiome_framework.evaluation",
-  "ibd_microbiome_framework.harmonization",
-  "ibd_microbiome_framework.models",
-  "ibd_microbiome_framework.preprocessing",
-  "estiscore_schema",
-]
+packages = ["estiscore_schema"]
 
 [tool.setuptools.package-dir]
 "" = "."
-ibd_microbiome_framework = "src/ibd_microbiome_framework"
 estiscore_schema = "src/estiscore_schema"
 
 [tool.setuptools.package-data]
 estiscore_schema = ["*.json"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "."]
+pythonpath = ["src", ".", "scripts"]
 testpaths = ["tests"]
 addopts = "-ra"
-
-[tool.ruff]
-line-length = 100
-target-version = "py310"

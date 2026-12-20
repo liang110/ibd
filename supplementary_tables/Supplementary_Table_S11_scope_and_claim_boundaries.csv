@@ -1,8 +1,0 @@
-Domain,Supported_Claim,Scope_Boundary
-Evaluation,"Participant weighting, visit means and model runs define different performance targets [26–30].",The protocol takes specimen-level probabilities and one binary diagnosis per person.
-Timing,Earliest retained and all-visit scores describe different assessment times.,Prediction before disease onset requires a separate design [14].
-Group contrasts,"An equal-participant intermediate separates each group's window and averaging differences (Figure 4, Tables S12m–v).",These retrospective contrasts use group membership. They describe ranking and do not identify biological causes.
-Brier score,The within-person variance identity holds for constant labels (Eq. 8).,A varying label introduces the covariance term in Supplementary Methods S2.3 (Eq. S22).
-Average precision,Step AP at a reference case fraction of 0.5 uses prevalence calibration [41].,Within-class weighting and reference prevalence affect AP. Treat small-sample intervals as descriptive.
-Resampling,"Pair every contrast by participant draw (S15b,d–f).",The fitted predictors and participating sites define the scope of the intervals. S15f samples whole empirical prediction profiles.
-Transfer,The 126 species come from the intersection of three taxonomic inventories. The training fold determines preprocessing.,The target inventory is available at analysis time. De-identified records cannot exclude overlapping recruitment at MGH.

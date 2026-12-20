@@ -1,13 +1,4 @@
-"""Deterministic shared participant-cluster bootstrap multiplicity generator for EstiScore.
-
-Produces a long-format CSV with exact columns:
-    direction, replicate, bootstrap_cluster, weight
-where replicate indexes valid two-class draws (0 .. draws-1) and weight is the
-non-negative integer participant multiplicity drawn from Multinomial(U, 1/U)
-(or class-stratified multinomial draws when --stratified is passed).
-Also writes a companion JSON manifest documenting seed, rejected one-class draws,
-eligibility scope, and SHA-256 digest.
-"""
+"""Generate shared participant multiplicities and a digest of the weight file."""
 from __future__ import annotations
 
 import argparse

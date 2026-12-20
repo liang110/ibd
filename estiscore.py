@@ -1,22 +1,4 @@
-"""EstiScore declarative post-fit validator and exact-rational dual-path scorer.
-
-Supports:
-- All six protocol objects (A, B, C, D, E, E_B)
-- Seven declared metrics (roc_auc, average_precision, ap_minus_prevalence,
-  ap_skill_normalized [ceiling-rescaled], ap_std_05 [prevalence-invariant at pi0=0.5],
-  brier, brier_skill_score) plus weighted_prevalence and constant_brier_baseline in scores output
-- Single-model ("model") and multi-model ("models") declarations with permutation-invariant
-  tie-aware leader instability, cross-object leader turnover, top-1 minus top-2 margin 95% CIs,
-  and paired difference-in-differences (Delta_DID) rule-by-model interaction contrasts
-- Ordered eligibility (all_retained, earliest_retained, first_two_retained,
-  first_three_retained, within_days_k) and paired cross-window decomposition
-  (--baseline-declaration / --window-contrasts-output)
-- Shared participant-cluster bootstrap (percentile_95 and optional bca_95 with mid-p ties
-  and minority-class jackknife guard)
-- Pre-scoring validation (Rules 1-7, including bidirectional --order target roster completeness),
-  optional --weights-manifest SHA-256 verification, and --validate-only mode
-- Near-zero tolerance guard (1e-12) for constant baselines and exact ties
-"""
+"""Score repeated predictions and compare evaluation rules using paired participant draws."""
 from __future__ import annotations
 
 import argparse

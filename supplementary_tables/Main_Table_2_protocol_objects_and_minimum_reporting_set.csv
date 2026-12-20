@@ -1,7 +1,0 @@
-Rule,Summary,Scoring unit and weight,Treatment of runs,Question addressed
-A,Per run,"Specimen, 1/N",Average metrics,How well does a typical specimen score?
-E,Per run,"Specimen, 1/(U n_j)",Average metrics,What changes when people receive equal weight?
-C,Per run,"Participant mean q_jr, 1/U",Average metrics,How well does a person’s mean score discriminate?
-B,Ensemble,"Specimen, 1/N",Score p_bar_ji once,How does the mean of the run probabilities score per specimen?
-EB,Ensemble,"Specimen, 1/(U n_j)",Score p_bar_ji once,How does the ensemble score with equal weight per person?
-D,Ensemble,"Participant mean q_bar_j, 1/U",Score once,How well does the mean over runs and visits perform?

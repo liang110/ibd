@@ -1,8 +1,0 @@
-{
-  "case": "Nielsen-ESP -> HMP2-full (L2 logistic regression)",
-  "files": {
-    "predictions_nielsen_esp_to_hmp2_full_l2.csv.gz": "f5966d589b28f8e3c36721ad3abd918b7146a4c2c26f4fe7bd6a62b54cc5ca6a",
-    "order_hmp2_full.csv": "4b0e8536ad2d6fb451442a0ff120e15ffd8cd20fd9a84a9cb9702057d9b62150",
-    "weights_hmp2_full_2000.csv.gz": "c50a60811c80148f1a7140b315da735f6b7be225f801717d7f5d11ccc2f3b2f9"
-  }
-}

@@ -1,7 +1,0 @@
-Question,Eligible scores,Interpretation
-At the first visit,First retained specimen from each person,Performance at the first observed collection. Report the range of study days.
-By a clinical deadline,Only specimens collected by the chosen day,Time-bounded performance. Report who was eligible at that time.
-For a submitted specimen,"One record per specimen, all equally weighted (A or B)",Frequent contributors receive more weight.
-For a specimen from a randomly selected person,"All eligible specimens, each weighted by 1/(U n_j) (E or E_B)",Each person has equal total weight. Visit scores remain distinct.
-For a series of visits,One mean probability per person (C or D),Performance for a specified series of observations. An all-visit mean uses the available follow-up.
-Whose visits matter?,Mean scores for one diagnostic group and first scores for the other,Compare each combination with first scores in both groups on the same participant list (Figure 4e).

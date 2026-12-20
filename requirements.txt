@@ -1,6 +1,0 @@
-# Minimal reader environment for the EstiScore (v1.0.0) post-fit scoring protocol (Python >= 3.10)
-numpy>=1.26.4
-pandas>=2.2.0
-scipy>=1.11.4
-jsonschema>=4.20.0
-pytest>=8.0.0

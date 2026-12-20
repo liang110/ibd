@@ -1,106 +1,114 @@
-"""Verify Figure 4e and its paired comparison from joint bootstrap summaries.
-
-With --registry, recompute the summaries directly from the long-format
-prediction archive. Without it, only the aggregated draw scores are needed.
-No specimen, participant, site or multiplicity column is written.
-"""
-from pathlib import Path
+"""Recalculate the paired Figure 4 estimates and compare them with the study workbook."""
 import argparse
-import json
-import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+from openpyxl import load_workbook
 
-DEMO=Path(__file__).resolve().parents[1]/'examples'/'cross_window_demo'
-sys.path.insert(0,str(DEMO))
-from run_group_decomposition import SOURCES, MODELS, kernels, require, sha256_file
-from run_paired_paths import REGISTRY_SHA256
-SCORES=['first','control_mean','case_mean','both_mean','both_specimens',
-        'control_specimens','case_specimens']
-PANELS=[('ESP_L2',SOURCES[0],MODELS[0]),('full_L2',SOURCES[2],MODELS[0]),
-        ('full_MLP',SOURCES[2],MODELS[-1])]
-ARCHIVE=DEMO/'figure4_scores.csv.gz'
-
-
-def compute(registry):
-    require(sha256_file(registry)==REGISTRY_SHA256,'Check registry digest against S10a')
-    digests = json.loads((DEMO / 'demo_checksums.json').read_text(encoding='utf-8'))['files']
-    for name in ('order_hmp2_full.csv', 'weights_hmp2_full_2000.csv.gz'):
-        require(sha256_file(DEMO / name) == digests[name], 'Input digest mismatch: ' + name)
-    order=pd.read_csv(DEMO/'order_hmp2_full.csv').sort_values(['participant_id','retained_order'])
-    w=pd.read_csv(DEMO/'weights_hmp2_full_2000.csv.gz')
-    n=order.groupby('participant_id',sort=False).size()
-    weights=w.pivot(index='replicate',columns='bootstrap_cluster',values='weight').loc[:,n.index]
-    require(weights.shape==(2000,130) and weights.sum(axis=1).eq(130).all(),'Unexpected weight grid')
-    weights=np.vstack((np.ones(len(n)),weights.values))
-    pred=pd.read_csv(registry,float_precision='round_trip')
-    result={}
-    for panel,src,model in PANELS:
-        subset=pred.query('direction==@src and model==@model')
-        y=subset.groupby('bootstrap_cluster').outcome_ibd.first().loc[n.index].to_numpy()
-        x=subset.pivot(index='split',columns='sample_id',values='probability').loc[:,order.sample_id]
-        require(x.shape==(10,1584) and np.isfinite(x.values).all(),'Incomplete score matrix')
-        pos,neg=weights[:,y==1],weights[:,y==0]
-        den=pos.sum(1)*neg.sum(1)
-        require(np.all(den>0),'A draw lacks a class')
-        for name,k in zip(SCORES,kernels(x.values,n.values,y)):
-            result[panel+'_'+name]=np.sum((pos@k)*neg,axis=1)/den
-    # Joint sorting preserves the pairing and decouples row numbers from draw IDs.
-    observations=pd.DataFrame(result)
-    return pd.concat([observations.iloc[:1],observations.iloc[1:].sort_values(list(observations))],
-                     ignore_index=True)
+PANELS = {
+    "ESP_L2": ("NielsenESP_to_HMP2_full", "logistic_l2"),
+    "full_L2": ("NielsenHB_2014_to_HMP2_full", "logistic_l2"),
+    "full_MLP": ("NielsenHB_2014_to_HMP2_full", "shallow_mlp_es_off"),
+}
+DIFFERENCE = "full_L2_minus_MLP"
+SCORES = ("first", "case_mean", "control_mean", "both_mean",
+          "both_specimens", "control_specimens", "case_specimens")
+PAIR = {"control": "first_total", "control_averaging": "first_averaging",
+        "control_window": "first_window", "case": "case_only",
+        "joint": "joint", "interaction": "interaction"}
+STUDY = "S10d S12m S12n S12o S12s S12t S12u S12v S12w S12x S12y S12z S19f".split()
 
 
-def metrics(frame,panel):
-    def get(key):
-        return frame[panel+'_'+key].to_numpy()
-    first=get('first')
-    d={key:get(key) for key in SCORES}
-    d.update(control=d['control_mean']-first,case=d['case_mean']-first,joint=d['both_mean']-first,
-             window=d['both_specimens']-first,averaging=d['both_mean']-d['both_specimens'])
-    for group in ['case','control']:
-        d[group+'_window']=d[group+'_specimens']-first
-        d[group+'_averaging']=d[group+'_mean']-d[group+'_specimens']
-    d['interaction']=d['both_mean']-d['case_mean']-d['control_mean']+first
-    for group in ['case','control']:
-        np.testing.assert_allclose(d[group], d[group+'_window']+d[group+'_averaging'],rtol=0,atol=1e-14)
-    np.testing.assert_allclose(d['joint'],d['control']+d['case']+d['interaction'],rtol=0,atol=1e-14)
-    return d
+def table(book, name):
+    if name in book.sheetnames:
+        rows = book[name].values
+    else:
+        entry, = (r for r in book["Index"].values if r[0] == name)
+        _, sheet, start, count, width = entry[:5]
+        rows = book[sheet].iter_rows(min_row=start, max_row=start + count,
+                                    max_col=width, values_only=True)
+    return pd.DataFrame(rows, columns=next(rows))
 
 
-def check(frame,tables):
-    require(frame.shape==(2001,21) and np.isfinite(frame.to_numpy()).all(),'Incomplete draws')
-    m=pd.read_csv(next(tables.glob('Supplementary_Table_S12m_*.csv'))).set_index(['direction','model','term'])
-    s=pd.read_csv(next(tables.glob('Supplementary_Table_S12s_*.csv'))).set_index(['source','model','path','term'])
-    rows=[]
-    def compare(panel,term,v,ref):
-        val=100*np.r_[v[0],np.quantile(v[1:],[.025,.975])]
-        np.testing.assert_allclose(val,ref[['point_pp','lo_pp','hi_pp']].to_numpy(float),rtol=0,atol=1e-10)
-        rows.append([panel,term,*val])
-    scores={}
-    for panel,src,model in PANELS:
-        scores[panel]=metrics(frame,panel)
-        for term,v in scores[panel].items():
-            compare(panel,term,v,m.loc[src,model,term])
-    for term,label in [('control','first_total'),('control_window','first_window'),
-                       ('control_averaging','first_averaging'),('joint','joint'),
-                       ('interaction','interaction'),('case','case_only')]:
-        v=scores['full_L2'][term]-scores['full_MLP'][term]
-        compare('full_L2_minus_MLP',term,v,s.loc['Nielsen-full','L2_minus_MLP','C',label])
-    return pd.DataFrame(rows,columns=['panel','term','estimate_x100','low_x100','high_x100'])
+def contrasts(frame, panel):
+    s = {key: frame[f"{panel}_{key}"].to_numpy(float) for key in SCORES}
+    s["joint"] = s["both_mean"] - s["first"]
+    s["window"] = s["both_specimens"] - s["first"]
+    s["averaging"] = s["both_mean"] - s["both_specimens"]
+    for group in ("case", "control"):
+        visits = s[group + "_specimens"]
+        means = s[group + "_mean"]
+        s[group] = means - s["first"]
+        s[group + "_window"] = visits - s["first"]
+        s[group + "_averaging"] = means - visits
+    s["interaction"] = s["joint"] - s["control"] - s["case"]
+    return s
 
 
-if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--registry',type=Path)
-    p.add_argument('--tables',type=Path,default=Path('supplementary_tables'))
-    p.add_argument('--output',type=Path,default=Path('results/figure4'))
-    args=p.parse_args()
-    data=compute(args.registry) if args.registry else pd.read_csv(ARCHIVE,float_precision='round_trip')
-    out=check(data,args.tables)
-    args.output.mkdir(parents=True,exist_ok=True)
-    if args.registry:
-        data.to_csv(args.output/ARCHIVE.name,index=False,float_format='%.17g',compression={'method':'gzip','mtime':0})
-    out.to_csv(args.output/'figure4_contrasts.csv',index=False,float_format='%.14g')
-    print(out[out.term.isin(['joint','control','control_window','control_averaging'])].to_string(index=False))
-    print('Verified',len(out),'estimates with paired bounds.')
+def check(book):
+    frame = table(book, "S10d")
+    np.testing.assert_array_equal(frame.pop("joint_row"), np.arange(2001))
+    if frame.shape != (2001, 21) or not np.isfinite(frame.to_numpy(float)).all():
+        raise ValueError("Expected 21 AUROCs for the observation and each of 2,000 draws")
+    if not ((frame >= 0) & (frame <= 1)).all().all():
+        raise ValueError("Invalid AUROC in S10d")
+    spec = table(book, "S10e").set_index(["panel", "field"])
+    m = table(book, "S12m").set_index(["direction", "model", "term"])
+    s = table(book, "S12s").set_index(["source", "model", "path", "term"])
+    if not all(t.index.is_unique for t in (spec, m, s)):
+        raise ValueError("Duplicate keys in comparison tables")
+    panels = {p: contrasts(frame, p) for p in PANELS}
+    # Subtract within each shared draw before taking the percentile limits.
+    panels[DIFFERENCE] = {k: panels["full_L2"][k] - panels["full_MLP"][k] for k in PAIR}
+    out = []
+    for panel, terms in panels.items():
+        for field, values in terms.items():
+            ref = spec.loc[(panel, field), :]
+            if panel == DIFFERENCE:
+                source, term = "S12s", PAIR[field]
+                row = s.loc[("Nielsen-full", "L2_minus_MLP", "C", term), :]
+            else:
+                source, term = "S12m", field
+                row = m.loc[(*PANELS[panel], term), :]
+            if (ref.source_table, ref.source_term) != (source, term):
+                raise ValueError(f"Unexpected reference for {panel}/{field}")
+            triple = 100 * np.r_[values[0], np.quantile(values[1:], [0.025, 0.975])]
+            for record, keys in [(ref, ["estimate", "lower", "upper"]),
+                                 (row, ["point_pp", "lo_pp", "hi_pp"])]:
+                np.testing.assert_allclose(triple, record[keys].to_numpy(float), rtol=0,
+                                           atol=1e-10, err_msg=f"{panel}/{field}")
+            out.append((panel, field, *triple))
+    if len(out) != len(spec):
+        raise ValueError("Unexpected rows in S10e")
+    return pd.DataFrame(out, columns=["panel", "field", "estimate", "lower", "upper"])
+
+
+def compare_outputs(book, folder):
+    cells = 0
+    for name in STUDY:
+        path, = folder.glob(f"Supplementary_Table_{name}_*.csv")
+        actual = pd.read_csv(path, float_precision="round_trip", keep_default_na=False, na_values=[""])
+        expected = table(book, name)
+        if name == "S12y":
+            expected["visits"] = expected["visits"].astype(str)
+        pd.testing.assert_frame_equal(actual, expected, check_dtype=False, check_exact=False,
+                                      atol=1e-10, rtol=0, obj=name)
+        cells += actual.size
+    print(f"Matched {cells:,} data cells in {len(STUDY)} tables.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workbook", type=Path)
+    parser.add_argument("--results", type=Path, help="Directory written by analysis.py")
+    args = parser.parse_args()
+    wb = load_workbook(args.workbook, read_only=True, data_only=True)
+    try:
+        estimates = check(wb)
+        print(estimates.to_string(index=False, float_format="{:.4f}".format))
+        print(f"Matched {len(estimates)} estimates and {2 * len(estimates)} interval limits.")
+        if args.results:
+            compare_outputs(wb, args.results)
+    finally:
+        wb.close()

@@ -1,6 +1,3 @@
-"""Automated pytest suite for the EstiScore validator, exact-rational probability
-aggregation, prevalence-invariant AP_std(0.5), Brier Skill Score, permutation-invariant
-tie-aware multi-model ranking, R=1 collapse, window-aligned weights generator, and CLI."""
 from __future__ import annotations
 
 import copy
@@ -28,7 +25,7 @@ from estiscore import (
     validate_inputs,
 )
 
-BASE_DECL = json.loads((ROOT / "example_declaration.json").read_text(encoding="utf-8"))
+BASE_DECL = json.loads((ROOT / "examples" / "declaration.json").read_text(encoding="utf-8"))
 
 
 def exact_rational_metrics(y, probs, weights):
@@ -128,6 +125,7 @@ def make_fixture():
             w_rows.append({"direction": "Src_to_FixtureTarget", "replicate": rep, "bootstrap_cluster": pid, "weight": w})
 
     decl = copy.deepcopy(BASE_DECL)
+    decl.pop("models")
     decl.update(
         {
             "direction": "Src_to_FixtureTarget",
@@ -300,13 +298,13 @@ def test_calendar_window_bca_and_multimodel_turnover():
 
 def test_permutation_invariant_tie_aware_ranking_and_brier_minimization():
     """Reversing JSON 'models' list produces bit-for-bit identical ranking statistics."""
-    demo_dir = ROOT / "examples" / "minimal_demo"
-    decl_12 = json.loads((demo_dir / "declaration_multi.json").read_text(encoding="utf-8"))
+    demo_dir = ROOT / "examples"
+    decl_12 = json.loads((demo_dir / "declaration.json").read_text(encoding="utf-8"))
     decl_21 = copy.deepcopy(decl_12)
     decl_21["models"] = list(reversed(decl_12["models"]))
 
     preds = read_table(demo_dir / "predictions.csv")
-    weights = read_table(demo_dir / "weights.csv")
+    weights, _ = generate_shared_weights(preds, decl_12["direction"], decl_12["expected_draws"], seed=20261212)
     order = read_table(demo_dir / "order.csv")
 
     _, _, rk_12 = evaluate_full(decl_12, preds, weights, order)
@@ -843,46 +841,6 @@ def test_native_cross_window_contrasts_and_cli(tmp_path: Path):
     )
 
 
-def test_cross_window_demo_cli_reproduces_headline_decomposition(tmp_path: Path):
-    """Headline Nielsen-ESP -> HMP2-full cross-window demo matches expected reference via native CLI."""
-    demo_dir = ROOT / "examples" / "cross_window_demo"
-    out_scores = tmp_path / "demo_scores.csv"
-    out_win = tmp_path / "demo_window_contrasts.csv"
-    subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "estiscore.py"),
-            "--declaration",
-            str(demo_dir / "declaration_all.json"),
-            "--baseline-declaration",
-            str(demo_dir / "declaration_earliest.json"),
-            "--predictions",
-            str(demo_dir / "predictions_nielsen_esp_to_hmp2_full_l2.csv.gz"),
-            "--weights",
-            str(demo_dir / "weights_hmp2_full_2000.csv.gz"),
-            "--order",
-            str(demo_dir / "order_hmp2_full.csv"),
-            "--output",
-            str(out_scores),
-            "--window-contrasts-output",
-            str(out_win),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    win_df = pd.read_csv(out_win)
-    auc_rows = win_df.query("path == 'run_averaged' and metric == 'roc_auc'").set_index("contrast")
-    ref = pd.read_csv(demo_dir / "expected_cross_window_decomposition.csv").set_index("term")
-    for cli_key, ref_key in [
-        ("C_window_minus_C_baseline", "C_all_minus_C_earliest"),
-        ("E_window_minus_E_baseline", "E_all_minus_E_earliest"),
-        ("C_window_minus_E_window", "C_all_minus_E_all"),
-    ]:
-        for col in ("point", "ci_low", "ci_high"):
-            assert abs(float(auc_rows.loc[cli_key, col]) - float(ref.loc[ref_key, col])) <= 1e-12
-
-
 def test_rule5_rejects_swapped_specimen_participant_assignment():
     """Rule 5 must reject swapped sample_id -> participant_id assignments even when both ID sets match."""
     decl, recs, weights, order, _ = make_fixture()
@@ -980,4 +938,3 @@ def test_multi_visit_baseline_window_identity_hand_verifiable():
     assert abs(float(out.loc["C_window_minus_E_window", "point"]) - (1.0 / 6.0)) <= 1e-12
     assert abs(float(out.loc["C_baseline_minus_E_baseline", "point"]) - 0.5) <= 1e-12
     assert abs(float(out.loc["net_averaging_C_minus_E", "point"]) - (-1.0 / 3.0)) <= 1e-12
-

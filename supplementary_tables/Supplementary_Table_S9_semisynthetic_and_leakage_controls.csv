@@ -1,9 +1,0 @@
-control,scenario,n_seeds,AUROC_mean,AUROC_sample_SD,pass_criterion,n_passed,n_failed_AUROC_only,n_failed_recovery_only,n_failed_both,mean_participants_in_both_splits
-Semi-synthetic control,Null,10,0.5123366602343985,0.03511599411902245,AUROC from 0.35 through 0.65 inclusive,10,0,,,
-Semi-synthetic control,Batch only,10,0.49535664490810677,0.04997075975269947,AUROC from 0.35 through 0.65 inclusive,10,0,,,
-Semi-synthetic control,Signal only,10,0.7379736360686133,0.07632508829085308,AUROC ≥ 0.70 and ≥ 3 of 6 signal features recovered,8,1,0,1,
-Semi-synthetic control,Reversing batch,10,0.7365150742523574,0.06274334409891108,AUROC ≥ 0.70 and ≥ 3 of 6 signal features recovered,7,2,0,1,
-Semi-synthetic control,Signal preservation (background permutation),10,0.7530961854217386,0.03365611269899597,AUROC ≥ 0.70 and ≥ 3 of 6 signal features recovered,10,0,0,0,
-Leakage control,Random specimen split (1-NN),10,0.9450000000000001,0.049721446300587654,At least one participant in both splits,10,,,,43
-Leakage control,Participant-grouped split (1-NN),10,0.46372530247530247,0.13184255875859371,No participant in both splits,10,,,,0
-Leakage control,Planted Fecal.Calprotectin proxy,10,,,Preprocessing rejected the planted feature,10,,,,
