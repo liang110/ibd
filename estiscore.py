@@ -294,12 +294,16 @@ def _identifiers(values: pd.Series, rule: int) -> pd.Series:
     return names
 
 
-def _integer_column(series: pd.Series, field: str, rule: int, maximum: int = 2**63 - 1) -> np.ndarray:
+def _integer_column(
+    series: pd.Series, field: str, rule: int, maximum: int = 2**63 - 1, *, identifier: bool = False
+) -> np.ndarray:
     """Normalize equivalent integral tokens without passing identifiers through float."""
     def parse(value) -> int:
         if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
             number = int(value)
         else:
+            if identifier and isinstance(value, str) and value != value.strip():
+                raise ValueError
             number = _decimal(value)
             if number != number.to_integral_value():
                 raise ValueError
@@ -310,7 +314,8 @@ def _integer_column(series: pd.Series, field: str, rule: int, maximum: int = 2**
     try:
         return np.fromiter(map(parse, series), dtype=np.int64, count=len(series))
     except ValueError as exc:
-        raise ValueError(f"Expected a non-negative integer {field} at most {maximum} (Rule {rule})") from exc
+        padding = " without surrounding whitespace" if identifier else ""
+        raise ValueError(f"Expected a non-negative integer {field} at most {maximum}{padding} (Rule {rule})") from exc
 
 
 def _probability(value) -> float:
@@ -435,7 +440,7 @@ def _full_model_records(frame: pd.DataFrame, declaration: dict, model_name: str)
     for field in ("sample_id", "bootstrap_cluster"):
         sub[field] = _identifiers(sub[field], 1)
 
-    sub["split"] = _integer_column(sub["split"], "run_id/split", 4)
+    sub["split"] = _integer_column(sub["split"], "run_id/split", 4, identifier=True)
 
     if sub.duplicated(["sample_id", "split"]).any():
         raise ValueError(f"Duplicate (direction, model, run_id, sample_id) keys for '{model_name}' (Rule 1)")
@@ -527,7 +532,7 @@ def validate_weights_and_extract(
 
     selected = _identifiers(weights["direction"], 7).eq(declaration["direction"])
     local_w = weights.loc[selected, req_w].copy()
-    local_w["replicate"] = _integer_column(local_w["replicate"], "replicate index", 7)
+    local_w["replicate"] = _integer_column(local_w["replicate"], "replicate index", 7, identifier=True)
     if local_w.empty or local_w["replicate"].nunique() != declaration["expected_draws"]:
         raise ValueError("Requested draw set does not match expected_draws (Rule 7)")
     if local_w.isna().any().any():

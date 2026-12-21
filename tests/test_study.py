@@ -4,14 +4,25 @@ import pytest
 
 import reproduce_figure4 as fig
 from aggregation import GRID, SOURCES, control_run, evaluate, paired_resampling, transform
-from analysis import MODELS, aggregation_pairs, as_metrics, calendar_windows, inputs, kernels
+from analysis import MODELS, aggregation_pairs, as_metrics, calendar_windows, inputs, kernels, repeat_sampling
+from group_contrasts import demo, group_contrasts, group_run
 from reproduce_figure4 import SCORES, contrasts
 from estiscore import summarize_interval
 
 
+def test_repeat_sampling_counts_specimens_on_common_roster():
+    n = np.array([2, 4, 2, 2, 1])
+    days = np.array([14, 91, 0, 14, 21, 21, 15, 70, 7, 90, 0])
+    cases, controls, total = repeat_sampling(n, np.array([1, 1, 1, 0, 0]), days)
+    assert (cases["people"], cases["people_none"], cases["people_two_plus"]) == (2, 1, 1)
+    assert (controls["people_one"], controls["people_any"]) == (1, 1)
+    assert (total["specimens_14d"], total["specimens_90d"], total["added_specimens"]) == (5, 8, 3)
+
+
 def test_visit_and_group_decompositions():
     scores = np.array([0.5, 0.9, 0.5, 0.1, 0.9, 0.4])
-    k, *_ = kernels(scores, np.array([2, 3, 1]), np.array([1, 0, 0]))
+    sizes, labels = np.array([2, 3, 1]), np.array([1, 0, 0])
+    k, *_ = kernels(scores, sizes, labels)
     results = as_metrics(k)
     np.testing.assert_allclose(results["control_specimens"], [[0.5, 1]])
     np.testing.assert_allclose(results["first"], [[0.5, 1]])
@@ -21,6 +32,23 @@ def test_visit_and_group_decompositions():
         np.testing.assert_allclose(v, results[name][0])
     np.testing.assert_allclose(checks["control_window"] + checks["control_averaging"], checks["control"])
     np.testing.assert_allclose(checks["joint"], checks["control"] + checks["case"] + checks["interaction"])
+    groups = group_run(scores, sizes, labels)
+    names = dict(control="mean_total", control_window="window", control_averaging="mean_step",
+                 case="case_only", window="joint_window", averaging="joint_averaging")
+    for key, values in checks.items():
+        np.testing.assert_allclose(groups[names.get(key, key)][0], values)
+    np.testing.assert_allclose(groups["case_only"], [[0.5, 0]])
+
+
+def test_group_example_paired_decomposition():
+    rows = group_contrasts(*demo())
+    pair = rows[rows.minus_model == "Model_2"].set_index(["path", "term"])
+    terms = ["mean_total", "case_window", "case_averaging", "case_only", "interaction", "joint"]
+    for path, expected in (("C", [3, -1, 1, 0, -3, 0]), ("D", [21, 0, 0, 0, 0, 21]),
+                           ("C_minus_D", [-18, -1, 1, 0, -3, -21])):
+        np.testing.assert_allclose(pair.loc[path].loc[terms, "point_pp"], np.array(expected) * 100 / 54)
+    bounds = pair.loc[("C_minus_D", "joint"), ["lo_pp", "hi_pp"]]
+    np.testing.assert_allclose(bounds.to_numpy(float), [-80, 0])
 
 
 def test_aggregation_can_reverse_rank():
@@ -178,7 +206,16 @@ def test_workbook_checks_metadata_and_median_source(draws, monkeypatch):
                              term=r.source_term, point_pp=r.estimate, lo_pp=r.lower, hi_pp=r.upper))
         tables[name] = pd.DataFrame(data)
     monkeypatch.setattr(fig, "table", lambda book, name: book[name])
+    s = tables["S12s"]
+    s["case_reference"] = np.where(s.term.str.startswith("first_"), "first", "first_and_mean")
+    tables["S12w"]["case_reference"] = "first"
     assert len(fig.check(tables)) == 69
+    for name in ("S12s", "S12w"):
+        original = tables[name].loc[0, "case_reference"]
+        tables[name].loc[0, "case_reference"] = "mean"
+        with pytest.raises(ValueError, match=f"{name} case_reference"):
+            fig.check(tables)
+        tables[name].loc[0, "case_reference"] = original
     for key, value in [("formula_within_panel", "first - control_mean"),
                        ("operation", "full_MLP minus full_L2"), ("units", "AUROC x 100")]:
         tables["S10e"] = spec.copy()
@@ -204,6 +241,35 @@ def test_calendar_contrasts_share_the_early_roster():
     assert r["window_pp"] == -43.75 and r["averaging_change_pp"] == -6.25
     with pytest.raises(ValueError, match="Missing class"):
         calendar_windows(x, visits, labels, days, np.array([[0, 2, 1, 1]]))
+
+
+def test_calendar_workbook_matches_keys_and_paired_intervals():
+    directions = ["NielsenESP_to_HMP2_full", "PRISM_to_HMP2_full", "NielsenHB_2014_to_HMP2_full"]
+    keys = pd.DataFrame([(d, m) for d in directions for m in MODELS], columns=["direction", "model"])
+    calendar = keys.assign(n_participants=118, draws=2000, C_14d=.5, E_14d=.45, C_90d=.55, E_90d=.47,
+                           delta_90d_minus_14d_pp=5, ci_90d_14d_lo_pp=-10, ci_90d_14d_hi_pp=30,
+                           excl_0_90d_14d=False, window_pp=2, window_lo_pp=-5, window_hi_pp=10,
+                           averaging_change_pp=3, averaging_change_lo_pp=-5, averaging_change_hi_pp=20)
+    joint = keys.assign(comparison="day90_vs_day14", term="joint", cases=91, controls=27, valid=2000,
+                        point_pp=5, lo_pp=-10, hi_pp=30, negative=1000, zero=0, positive=1000)
+    calendar.loc[1, "ci_90d_14d_hi_pp"] = joint.loc[1, "hi_pp"] = 25
+    joint = joint.iloc[::-1].reset_index(drop=True)
+    draws = pd.DataFrame([[.5, .45, .55, .47]] + [[.4, .4, .7, .5]] * 1000 + [[.6, .5, .5, .45]] * 1000,
+                         columns=["C_14d", "E_14d", "C_90d", "E_90d"])
+    draws.insert(0, "window_row", draws.index)
+    fig.check_calendar(calendar, joint, draws)
+    with pytest.raises(ValueError, match="18 direction/model"):
+        fig.check_calendar(calendar, joint.iloc[1:], draws)
+    with pytest.raises(AssertionError, match="S12k vs S12n"):
+        fig.check_calendar(calendar, joint.assign(lo_pp=10), draws)
+    with pytest.raises(AssertionError):
+        fig.check_calendar(calendar.assign(excl_0_90d_14d=True), joint, draws)
+    with pytest.raises(AssertionError, match="S12ab averaging"):
+        fig.check_calendar(calendar.assign(averaging_change_lo_pp=5), joint, draws)
+    # Preserve both marginal distributions but break the pairing within each draw.
+    draws.loc[1:, "E_90d"] = draws.E_90d.iloc[:0:-1].to_numpy()
+    with pytest.raises(AssertionError, match="S12ab window"):
+        fig.check_calendar(calendar, joint, draws)
 
 
 def test_joint_winner_ties_and_integrity(monkeypatch):

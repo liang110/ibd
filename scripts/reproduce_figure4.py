@@ -42,7 +42,7 @@ FULL = ("full_L2", "full_MLP")
 D_COLUMNS = [f"{p}_D_{term}" for p in FULL for term in ("first", "control_mean", "control_median")]
 NAMES = {"logistic_l2": "L2", "elastic_net": "EN", "linear_svm": "SVM",
          "random_forest": "RF", "xgboost": "XGB", "shallow_mlp_es_off": "MLP"}
-STUDY = "S10d S12k S12m S12n S12o S12s S12t S12u S12v S12w S12x S12y S12z S19f S19g S19h S19i S19j S19l".split()
+STUDY = "S10d S12k S12m S12n S12o S12s S12t S12u S12v S12w S12x S12y S12z S12aa S12ab S19f S19g S19h S19i S19j S19l".split()
 TOL_PP = 1e-10
 JOINT_SHA256 = "2a7b3da92e836e25817e00e39dac44915fe2474cbff5e8bfddb9aff1101ca7e2"
 TOP5_COUNTS = {"C": [906, 735, 254, 93, 12, 0], "D": [156, 520, 703, 454, 158, 9]}
@@ -410,6 +410,12 @@ def check(book):
                                   check_exact=False, rtol=0, atol=1e-10, obj="S10e")
     m = indexed("S12m", ["direction", "model", "term"])
     refs = {name: indexed(name, ["source", "model", "path", "term"]) for name in ("S12s", "S12w")}
+    for name, rows in refs.items():
+        terms = rows.index.get_level_values("term")
+        labels = np.where(terms.str.startswith("first_"), "first",
+                          np.where(terms.str.startswith("mean_"), "mean", "first_and_mean"))
+        if "case_reference" not in rows or not rows.case_reference.eq("first" if name == "S12w" else labels).all():
+            raise ValueError(f"{name} case_reference disagrees with the scoring term")
     for r in expected.itertuples():
         if r.source_table == "S12m":
             row = m.loc[(*PANELS[r.panel], r.source_term), :]
@@ -420,6 +426,88 @@ def check(book):
                                    row[["point_pp", "lo_pp", "hi_pp"]].to_numpy(float),
                                    rtol=0, atol=1e-10, err_msg=f"{r.panel}/{r.field} vs {r.source_table}")
     return expected[["panel", "field", "estimate", "lower", "upper"]]
+
+
+def check_calendar(calendar, rows, draws):
+    """Match all day-90 vs day-14 totals and reconstruct the paired ESP L2 intervals."""
+    keys = ["direction", "model"]
+    directions = [PANELS["ESP_L2"][0], PANELS["full_L2"][0], "PRISM_to_HMP2_full"]
+    expected = pd.MultiIndex.from_product([directions, list(NAMES)], names=keys)
+    calendar = calendar.set_index(keys, verify_integrity=True)
+    joint = rows[(rows.comparison == "day90_vs_day14") & (rows.term == "joint")]
+    joint = joint.set_index(keys, verify_integrity=True)
+    if set(calendar.index) != set(expected) or set(joint.index) != set(expected):
+        raise ValueError("Expected the same 18 direction/model combinations in S12k and S12n")
+    joint = joint.loc[calendar.index]
+    np.testing.assert_array_equal(calendar[["n_participants", "draws"]], np.tile([118, 2000], (18, 1)))
+    np.testing.assert_array_equal(joint[["cases", "controls", "valid"]], np.tile([91, 27, 2000], (18, 1)))
+    total = ["delta_90d_minus_14d_pp", "ci_90d_14d_lo_pp", "ci_90d_14d_hi_pp"]
+    np.testing.assert_allclose(calendar[total], joint[["point_pp", "lo_pp", "hi_pp"]],
+                               atol=TOL_PP, rtol=0, equal_nan=False, err_msg="S12k vs S12n joint")
+    if (joint.lo_pp > joint.hi_pp).any():
+        raise ValueError("Reversed day-90 vs day-14 interval in S12n")
+    np.testing.assert_array_equal(calendar.excl_0_90d_14d.map(read_flag),
+                                  (joint.lo_pp > TOL_PP) | (joint.hi_pp < -TOL_PP))
+    np.testing.assert_allclose(joint.point_pp, 100 * (calendar.C_90d - calendar.C_14d), atol=TOL_PP, rtol=0)
+    np.testing.assert_allclose(calendar.window_pp, 100 * (calendar.E_90d - calendar.E_14d), atol=TOL_PP, rtol=0)
+    np.testing.assert_allclose(calendar.window_pp + calendar.averaging_change_pp, joint.point_pp,
+                               atol=TOL_PP, rtol=0, err_msg="S12k decomposition")
+
+    # window_row is local to S12ab. Its order is independent of S10d and S19j.
+    columns = ["C_14d", "E_14d", "C_90d", "E_90d"]
+    if list(draws) != ["window_row", *columns] or len(draws) != 2001:
+        raise ValueError("Expected four S12ab AUROCs for the observation and 2,000 draws")
+    np.testing.assert_array_equal(draws.window_row, np.arange(2001))
+    scores = draws[columns].to_numpy(float)
+    if not ((scores >= 0) & (scores <= 1)).all():
+        raise ValueError("Invalid AUROC in S12ab")
+    if not draws.iloc[1:].sort_values(columns).index.equals(draws.index[1:]):
+        raise ValueError("Unexpected S12ab draw order")
+    key = PANELS["ESP_L2"]
+    row = calendar.loc[key]
+    np.testing.assert_allclose(scores[0], row[columns].to_numpy(float), atol=TOL_PP / 100, rtol=0)
+    c14, e14, c90, e90 = scores.T
+    delta, window = 100 * (c90 - c14), 100 * (e90 - e14)
+    for name, values, fields in (
+        ("joint", delta, total),
+        ("window", window, ["window_pp", "window_lo_pp", "window_hi_pp"]),
+        ("averaging", delta - window, ["averaging_change_pp", "averaging_change_lo_pp", "averaging_change_hi_pp"]),
+    ):
+        np.testing.assert_allclose([values[0], *np.percentile(values[1:], [2.5, 97.5])],
+                                   row[fields].to_numpy(float), atol=TOL_PP, rtol=0, err_msg="S12ab " + name)
+    v = delta[1:]
+    np.testing.assert_array_equal([(v < -TOL_PP).sum(), (abs(v) <= TOL_PP).sum(), (v > TOL_PP).sum()],
+                                  joint.loc[key, ["negative", "zero", "positive"]], err_msg="S12ab vs S12n signs")
+    print("Matched 18 S12k/S12n joint contrasts and three paired ESP L2 intervals from S12ab.")
+
+
+def check_windows(book):
+    counts = table(book, "S12aa").set_index("group", verify_integrity=True)
+    parts = counts.loc[["IBD", "Control"]]
+    np.testing.assert_array_equal(counts.loc["All"], parts.sum())
+    np.testing.assert_array_equal(parts.people, parts.people_none + parts.people_any)
+    np.testing.assert_array_equal(parts.people_any, parts.people_one + parts.people_two_plus)
+    np.testing.assert_array_equal(parts.specimens_90d - parts.specimens_14d, parts.added_specimens)
+    roster = table(book, "S12i").query("cohort_mode == 'constant_118_participants'")
+    for day in (14, 90):
+        block = roster.loc[roster.calendar_window_days == day, ["n_pos", "n_neg", "n_specimens"]]
+        expected = [*parts.people, counts.loc["All", f"specimens_{day}d"]]
+        np.testing.assert_array_equal(block, np.tile(expected, (3, 1)))
+    rows = table(book, "S12n")
+    check_calendar(table(book, "S12k"), rows, table(book, "S12ab"))
+    ref = np.where(rows.comparison == "day90_vs_day14", "day14_mean", "first")
+    control = rows.term.isin(["control", "control_window", "control_averaging"])
+    np.testing.assert_array_equal(rows.case_reference, np.where(control, ref, "varies"))
+    np.testing.assert_array_equal(rows.control_reference, np.where(rows.term == "case", ref, "varies"))
+    scores = table(book, "S10d")
+    terms = table(book, "S12m").set_index(["direction", "model", "term"], verify_integrity=True)
+    for panel, key in PANELS.items():
+        values = contrasts(scores, panel)
+        paired = 100 * (values["control_window"] - values["control_averaging"])
+        row = terms.loc[(*key, "control_window_minus_averaging"), ["point_pp", "lo_pp", "hi_pp"]]
+        np.testing.assert_allclose(row.to_numpy(float), np.r_[paired[0], np.quantile(paired[1:], [.025, .975])],
+                                   atol=TOL_PP, rtol=0)
+    print("Matched repeat sampling, group references and paired control steps.")
 
 
 def compare_outputs(book, folder):
@@ -463,6 +551,7 @@ if __name__ == "__main__":
     wb = load_workbook(args.workbook, read_only=True, data_only=True)
     try:
         results = check(wb)
+        check_windows(wb)
         print(results.to_string(index=False, float_format="{:.4f}".format))
         print(f"Matched {len(results)} estimates and {2 * len(results)} interval limits.")
         summaries = table(wb, "S19l").set_index(["path", "scope"], verify_integrity=True)

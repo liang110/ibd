@@ -464,7 +464,7 @@ def test_all_validation_rejection_rules_1_to_7():
 def test_leading_zero_ids_within_days_k_weights_and_stratified_weights(tmp_path: Path):
     """Preserve leading-zero string IDs, align weights to within_days_k, and support arbitrary direction names."""
     decl, recs, _, order, _ = make_fixture()
-    pid_map = {"u0": "0001", "u1": "0002", "u2": "0003", "u3": "0004", "u4": "0005", "u5": "0006"}
+    pid_map = {"u0": "0001", "u1": "1", "u2": "0003", "u3": "0004", "u4": "0005", "u5": "0006"}
     sid_map = {s: f"00{idx:03d}" for idx, s in enumerate(sorted(recs["sample_id"].unique()), start=1)}
     recs_lz = recs.copy()
     recs_lz["bootstrap_cluster"] = recs_lz["bootstrap_cluster"].map(pid_map)
@@ -481,6 +481,8 @@ def test_leading_zero_ids_within_days_k_weights_and_stratified_weights(tmp_path:
     w_p = tmp_path / "weights_lz.csv"
     recs_lz.to_csv(preds_p, index=False)
     ord_lz.to_csv(ord_p, index=False)
+    assert set(read_table(preds_p).bootstrap_cluster) == set(pid_map.values())
+    assert set(read_table(ord_p).sample_id) == set(sid_map.values())
 
     cmd_w = [
         sys.executable,
@@ -1244,6 +1246,49 @@ def test_raw_weight_tokens_and_boolean_columns(tmp_path):
         assert validate_inputs(decl, recs, read_table(path), order)["accepted_draws"] == 5
 
 
+@pytest.mark.parametrize("field,token", [
+    ("run_id", " 1"), ("split", "1 "), ("run_id", "01\t"), ("split", "\u00a01e0"),
+    ("replicate", " 0"), ("replicate_id", "0 "), ("replicate", "0.0\n"), ("replicate_id", "\t00"),
+])
+def test_numeric_identifiers_reject_padding_before_normalization(tmp_path, field, token):
+    decl, recs, weights, order, _ = make_fixture()
+    run = field in ("run_id", "split")
+    key = "split" if run else "replicate"
+    table = (recs if run else weights).astype({key: str}).rename(columns={key: field})
+    row = recs.index[recs.model == decl["model"]][0] if run else 0
+    table.loc[row, field] = token
+    path = tmp_path / "padded.csv"
+    table.to_csv(path, index=False)
+    loaded = read_table(path)
+    assert loaded.loc[row, key] == token
+    for panel in (table, loaded):
+        if run:
+            with pytest.raises(ValueError, match="run_id/split.*Rule 4"):
+                validate_inputs(decl, panel, weights, order)
+            with pytest.raises(ValueError, match="run_id/split.*Rule 4"):
+                generate_shared_weights(panel, decl["direction"], draws=5)
+        else:
+            with pytest.raises(ValueError, match="replicate index.*Rule 7"):
+                validate_inputs(decl, recs, panel, order)
+
+
+def test_integral_run_tokens_and_padded_nonkeys(tmp_path):
+    decl, recs, weights, order, _ = make_fixture()
+    recs = recs.loc[recs.model == decl["model"]].reset_index(drop=True).astype(str)
+    recs.loc[[0, 2, 4], "split"] = ["01", "1.0", "1e0"]
+    recs.loc[0, ["outcome_ibd", "probability"]] = [" 1", "0.875 "]
+    weights = weights.astype({"weight": str})
+    weights.loc[0, "weight"] = " 2 "
+    path = tmp_path / "runs.csv"
+    recs.rename(columns={"split": "run_id"}).to_csv(path, index=False)
+    for panel in (recs, read_table(path)):
+        assert validate_inputs(decl, panel, weights, order)["accepted_draws"] == 5
+        generate_shared_weights(panel, decl["direction"], draws=5)
+        duplicate = pd.concat([panel, panel.iloc[:1].assign(split="1")])
+        with pytest.raises(ValueError, match="Duplicate.*Rule 1"):
+            validate_inputs(decl, duplicate, weights, order)
+
+
 def test_replicate_canonicalization_precedes_draw_and_key_checks(tmp_path):
     decl, recs, weights, order, _ = make_fixture()
     mixed = weights.astype({"replicate": str, "weight": str})
@@ -1273,6 +1318,7 @@ def test_replicate_canonicalization_precedes_draw_and_key_checks(tmp_path):
 
 def test_generation_and_input_rejections_are_distinct():
     from estiscore import evaluate_window_contrasts
+    from group_contrasts import group_contrasts
 
     decl, recs, weights, order, _ = make_fixture()
     decl["min_valid_draws"] = 4
@@ -1281,6 +1327,9 @@ def test_generation_and_input_rejections_are_distinct():
     assert summary["accepted_draws"] == 4
     assert summary["n_rejected_one_class_draws"] == 1
     assert summary["n_rejected_generation_draws"] == 3
+    groups = group_contrasts(decl, recs, order, weights)
+    assert groups.valid.eq(4).all() and groups.n_rejected_one_class_draws.eq(1).all()
+    assert groups.n_rejected_generation_draws.isna().all()
     weights, meta = generate_shared_weights(recs, decl["direction"], draws=200, seed=20261212)
     decl.update(expected_draws=200, min_valid_draws=200)
     base = dict(decl, eligibility="earliest_retained", assessment_time="at_first_retained_collection")
@@ -1303,9 +1352,9 @@ def test_manifest_binds_normalized_draw_ids_and_counts():
     for changed in (alternative, weights.assign(replicate=weights.replicate + 1)):
         with pytest.raises(ValueError, match="multiplicities_sha256"):
             evaluate(decl, recs, changed, order, weights_manifest=meta)
-    legacy = meta.copy()
-    del legacy["multiplicities_sha256"]
-    validate_inputs(decl, recs, weights, order, weights_manifest=legacy)
+    without_digest = meta.copy()
+    del without_digest["multiplicities_sha256"]
+    validate_inputs(decl, recs, weights, order, weights_manifest=without_digest)
 
 
 def test_headers_cannot_shift_or_duplicate_weight_fields(tmp_path):
@@ -1471,7 +1520,10 @@ def test_group_example_two_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["group_contrasts", "--demo", "--output", str(out)])
     main()
     results = pd.read_csv(out, keep_default_na=False)
-    assert len(results) == 93 and (results.valid == 200).all()
+    assert len(results) == 192 and (results.valid == 200).all()
+    assert results.input_mode.eq("demo").all() and results.n_specimens.eq(11).all()
+    assert results.n_rejected_generation_draws.eq(8).all() and results.n_rejected_one_class_draws.eq(0).all()
+    assert results.calendar_window_days.eq("").all() and "rejected" not in results
     pair = results[results.minus_model == "Model_2"].set_index(["path", "term"])
     for path, expected in (("C", [1, -2, 3, -1]), ("D", [7, 0, 7, 7]), ("C_minus_D", [-6, -2, -4, -8])):
         names = ["mean_total", "median_total", "mean_minus_median", "absolute_reduction"]
@@ -1480,14 +1532,48 @@ def test_group_example_two_paths(tmp_path, monkeypatch):
                                [-62.60416666666667, 0.0])
     decl, data, order, weights, meta = demo()
     other = group_contrasts(decl, data.iloc[::-1], order.iloc[::-1], weights.iloc[::-1], meta)
-    pd.testing.assert_frame_equal(results, other.fillna(""))
+    pd.testing.assert_frame_equal(results.assign(input_mode="python"), other.fillna(""))
+
+
+def test_group_files_and_calendar_windows(tmp_path, monkeypatch):
+    from group_contrasts import main
+
+    base = ROOT / "examples"
+    weights, _ = generate_shared_weights(read_table(base / "predictions.csv"), BASE_DECL["direction"],
+                                         draws=200, seed=20261212)
+    weights.to_csv(tmp_path / "w.csv", index=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["group_contrasts", "--predictions", str(base / "predictions.csv"),
+                        "--order", str(base / "order.csv"), "--weights", "w.csv",
+                        "--declaration", "decl.json", "--output", "out.csv"])
+    digests = set()
+    for limit, count in [("", 10), ("14", 7), ("90", 10), ("14.00000000000000001", 7)]:
+        decl = BASE_DECL
+        if limit:
+            decl = dict(decl, eligibility="within_days_k", assessment_time="within_calendar_window_days",
+                        order_key="days_since_enrollment", calendar_window_days="LIMIT")
+        Path("decl.json").write_text(json.dumps(decl).replace('"LIMIT"', limit), encoding="utf8")
+        main()
+        rows = pd.read_csv("out.csv", dtype={"calendar_window_days": str}, keep_default_na=False)
+        assert len(rows) == 192 and rows.input_mode.eq("files").all()
+        assert rows.eligibility.eq(decl["eligibility"]).all() and rows.assessment_time.eq(decl["assessment_time"]).all()
+        assert rows.calendar_window_days.eq(limit).all() and rows.n_specimens.eq(count).all()
+        assert rows.n_runs.eq(2).all() and rows.n_rejected_generation_draws.eq("").all()
+        assert rows.declaration_sha256.nunique() == 1 and rows.declaration_sha256.str.fullmatch("[0-9a-f]{64}").all()
+        digests.add(rows.declaration_sha256.iloc[0])
+        if not limit:
+            pair = rows[(rows.minus_model == "Model_2") & rows.term.isin(["mean_total", "median_total"])]
+            np.testing.assert_allclose(pair.loc[pair.path == "C", "point_pp"], [-100 * 5 / 36] * 2)
+            np.testing.assert_allclose(pair.loc[pair.path == "D", "point_pp"], [0, 0])
+    assert len(digests) == 4
 
 
 def test_group_example_roster_and_order():
     from group_contrasts import demo, group_contrasts
 
     decl, data, order, weights, meta = demo()
-    short = dict(decl, eligibility="first_two_retained", assessment_time="after_up_to_two_retained_collections")
+    short = dict(decl, eligibility="first_two_retained", assessment_time="after_up_to_two_retained_collections",
+                 rules=[rule for rule in decl["rules"] if rule["object"] in ("C", "D")])
     out = group_contrasts(short, data, order, weights, meta)
     assert (out[out.term == "mean_minus_median"].point_pp == 0).all()
     with pytest.raises(ValueError, match="Rule 4"):
@@ -1498,6 +1584,10 @@ def test_group_example_roster_and_order():
         group_contrasts(decl, data, order, weights.iloc[:-1], meta)
     with pytest.raises(ValueError, match="percentile_95"):
         group_contrasts(dict(decl, interval="bca_95"), data, order, weights, meta)
+    for name in ("A", "C", "D"):
+        rules = [rule for rule in decl["rules"] if rule["object"] == name]
+        with pytest.raises(ValueError, match="both C and D"):
+            group_contrasts(dict(decl, rules=rules), data, order, weights, meta)
 
 
 def test_ranking_metric_priority():

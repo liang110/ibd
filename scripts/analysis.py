@@ -33,6 +33,8 @@ TABLES = [
     "S12x_probability_scale",
     "S12y_control_visits",
     "S12z_source_comparisons",
+    "S12aa_repeat_sampling",
+    "S12ab_paired_calendar_AUROCs",
     "S19f_probability_diagnostics",
     "S19g_aggregation_pairs",
     "S19h_paired_resampling",
@@ -281,7 +283,9 @@ def conditional(meta, full, early, a, b, repeat, out):
             )
         info = dict(**meta, path=path, cases=a.shape[1], controls=b.shape[1])
         for row in evaluate_pairs(d, a, b, bca=False):
-            out["S12s"].append(dict(**info, **row))
+            term = row["term"]
+            reference = term.split("_")[0] if term.startswith(("first_", "mean_")) else "first_and_mean"
+            out["S12s"].append(dict(**info, **row, case_reference=reference))
         info["cases"] = repeat.sum()
         for name, k in [("two_vs_first", e), ("all_vs_first", f), ("all_vs_two", f - e)]:
             short = {t: v[repeat] for t, v in controls(k).items() if t.startswith("first_")}
@@ -289,7 +293,24 @@ def conditional(meta, full, early, a, b, repeat, out):
                 out["S12t"].append(dict(**info, comparison=name, **row))
 
 
-def calendar_windows(x, n, y, days, w):
+def repeat_sampling(n, y, days):
+    """Count additional specimens on (14, 90] for each person eligible by day 14."""
+    starts = np.r_[0, n.cumsum()[:-1]]
+    baseline = np.add.reduceat((days <= 14).astype(int), starts)
+    extra = np.add.reduceat(((days > 14) & (days <= 90)).astype(int), starts)
+    rows = []
+    for group, use in (("IBD", y == 1), ("Control", y == 0), ("All", np.ones(len(y), bool))):
+        take = use & (baseline > 0)
+        counts = extra[take]
+        initial = baseline[take].sum()
+        rows.append(dict(group=group, people=take.sum(), specimens_14d=initial,
+                         specimens_90d=initial + counts.sum(), added_specimens=counts.sum(),
+                         people_none=(counts == 0).sum(), people_one=(counts == 1).sum(),
+                         people_two_plus=(counts >= 2).sum(), people_any=(counts > 0).sum()))
+    return rows
+
+
+def calendar_windows(x, n, y, days, w, *, paired_rows=None):
     """Compare deadlines in the same day-14 cohort, inheriting each parent draw."""
     starts = np.r_[0, np.cumsum(n)[:-1]]
     early = days[starts] <= 14
@@ -311,6 +332,11 @@ def calendar_windows(x, n, y, days, w):
         if key == "14d":
             c["first"] = score(mats[0])
         c[key], e[key] = score(mats[3]), score(mats[4])
+    if paired_rows is not None:
+        scores = zip(c["14d"], e["14d"], c["90d"], e["90d"])
+        observed = next(scores)
+        for i, (c14, e14, c90, e90) in enumerate([observed, *sorted(scores)]):
+            paired_rows.append(dict(window_row=i, C_14d=c14, E_14d=e14, C_90d=c90, E_90d=e90))
     result = {"n_participants": int(early.sum()), **{"C_" + k: v[0] for k, v in c.items()}}
     for end, start in [("28d", "14d"), ("90d", "14d"), ("90d", "first"), ("all", "14d")]:
         d = (c[end] - c[start]) * 100
@@ -333,10 +359,14 @@ def window_comparisons(x, n, y, days, full, two, a, b, extra):
     windows = []
 
     def add(name, d, aa=a, bb=b):
-        windows.extend(
-            dict(comparison=name, cases=aa.shape[1], controls=bb.shape[1], **v)
-            for v in evaluate_pairs(d, aa, bb, False)
-        )
+        reference = "day14_mean" if name == "day90_vs_day14" else "first"
+        for row in evaluate_pairs(d, aa, bb, False):
+            term = row["term"]
+            windows.append(dict(
+                comparison=name, cases=aa.shape[1], controls=bb.shape[1], **row,
+                case_reference=reference if term in ("control", "control_window", "control_averaging") else "varies",
+                control_reference=reference if term == "case" else "varies",
+            ))
 
     repeat = n[y == 1] > 1
     terms = (
@@ -563,6 +593,8 @@ def run(archive, sites_path=None):
         ),
     }
     out = {name.split("_")[0]: [] for name in TABLES}
+    out["S12aa"] = repeat_sampling(n, y, days)
+    step_differences = []
     paired, sources, changes, ensemble, d_scores = {}, {}, {}, {}, {}
     den = pos.sum(1) * neg.sum(1)
     for label, direction in SOURCES.items():
@@ -572,9 +604,14 @@ def run(archive, sites_path=None):
             meta = dict(source=label, model=model)
             full, two, runs, median = paths(meta, x, n, y, out)
             conditional(meta, full, two, a, b, repeat, out)
+            rows = out["S12ab"] if (label, model) == ("Nielsen-ESP", L2) else None
+            calendar = calendar_windows(x, n, y, days, w, paired_rows=rows)
             out["S12k"].append(dict(direction=direction, label=label + " -> HMP2-full",
-                                    model=model, **calendar_windows(x, n, y, days, w)))
+                                    model=model, **calendar))
             metrics = as_metrics(full[0])
+            difference = metrics["control_window"] - metrics["control_averaging"]
+            row, = evaluate_pairs({"control_window_minus_averaging": difference}, a, b)
+            step_differences.append(dict(direction=direction, model=model, **row))
             if sites is not None:
                 out.setdefault("S19k", []).extend(site_pairs(label, model, metrics, median[0], y, sites))
                 out.setdefault("S12p", []).extend(site_rows(label, model, metrics, median[0], n, y, sites))
@@ -617,9 +654,11 @@ def run(archive, sites_path=None):
                                             changes[label, L2] - changes[label, MLP],
                                             ensemble[label, L2] - ensemble[label, MLP])
 
+    out["S12m"].extend(step_differences)
     out["S12w"], out["S12x"], out["S12y"], out["S12z"], medians = sensitivity_tables(
         panels, n, y, pos, neg, sources
     )
+    out["S12w"]["case_reference"] = "first"
     winners = {}
     for table, path, data in (("S19g", "C", changes), ("S19i", "D", ensemble)):
         top = {}

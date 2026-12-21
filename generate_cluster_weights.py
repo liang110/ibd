@@ -52,6 +52,8 @@ def generate_shared_weights(
     selected = _identifiers(df["direction"], 1).eq(direction)
     if "model" in df:
         _identifiers(df.loc[selected, "model"], 1)
+    if "split" in df:
+        _integer_column(df.loc[selected, "split"], "run_id/split", 4, identifier=True)
     _check_prediction_target(df, selected, target)
     sub = df.loc[selected, keep_cols].copy()
     if sub.empty:
