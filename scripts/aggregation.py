@@ -162,9 +162,36 @@ def summarize(values, family=False):
 
 
 def max_shares(values):
-    """One vote per column split equally among any tied source maxima."""
+    """One vote per draw split equally among tied maxima."""
     best = values.max(0) - values <= TOL
     return (best / best.sum(0)).sum(1)
+
+
+def paired_resampling(source, kernels_by_path, cohort, ensemble):
+    """Keep participants paired across models, control rules and scoring paths."""
+    cases, controls = kernels_by_path.shape[-2:]
+    size = cohort.shape[1] - 1
+    rng = np.random.default_rng(20261221)
+    a, b = (rng.multinomial(n, np.ones(n) / n, size) for n in (cases, controls))
+    within = np.array([[np.r_[m.mean(), ((a @ m) * b).sum(1) / (cases * controls)]
+                        for m in pair] for pair in kernels_by_path])
+    np.testing.assert_allclose(within[:, :, 0], np.stack([cohort, ensemble])[:, :, 0],
+                               atol=2e-14, rtol=0)
+
+    def terms(mean, median):
+        return np.array([mean, median, mean - median, abs(mean) - abs(median)])
+
+    rows = []
+    for design, (c, d) in (("cohort", (cohort, ensemble)), ("stratified", within)):
+        u, v = terms(*c), terms(*d)
+        for path, values in (("C", u), ("D", v), ("C_minus_D", u - v)):
+            for term, vec in zip(("mean_signed", "median_signed", "signed_reduction",
+                                  "absolute_reduction"), values, strict=True):
+                lo, hi = np.quantile(vec[1:], (0.025, 0.975), method="linear")
+                rows.append(dict(source=source, model=PAIR, path=path, cases=cases, controls=controls,
+                                 design=design, term=term, point_pp=100 * vec[0], lo_pp=100 * lo,
+                                 hi_pp=100 * hi, valid=size))
+    return pd.DataFrame(rows)
 
 
 def source_table(results):

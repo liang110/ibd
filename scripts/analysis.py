@@ -1,4 +1,4 @@
-"""Reproduce HMP2 visit-window and aggregation results from the three S10a inputs."""
+"""Reproduce HMP2 visit-window and aggregation results from S10a inputs."""
 
 import argparse
 from itertools import combinations
@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 
 from estiscore import exact_mean_float, exact_mean_matrix_rows, sha256_file, summarize_interval
-from aggregation import L2, MLP, PAIR, SOURCES, TOL, compare, evaluate, median_score, require, sensitivity_tables
+from aggregation import (L2, MLP, PAIR, SOURCES, TOL, compare, evaluate, max_shares,
+                         median_score, paired_resampling, require, sensitivity_tables)
 
 FILES = {
     "master_prediction_registry.csv.gz": "44165c82ea889d743182942edf563b47450668dd3fcd6763c79cf24c45ca835f",
@@ -16,9 +17,11 @@ FILES = {
     "master_specimen_order.csv": "b437c77c5ff904e2c4c26a4d6d596bd2406bb2e1c18943c981e92f2cd354a7d5",
 }
 MODELS = [L2, "elastic_net", "linear_svm", "random_forest", "xgboost", MLP]
+SHORT = dict(zip(MODELS, ("L2", "EN", "SVM", "RF", "XGB", "MLP")))
 PANELS = {("Nielsen-ESP", L2): "ESP_L2", ("Nielsen-full", L2): "full_L2", ("Nielsen-full", MLP): "full_MLP"}
 TABLES = [
     "S10d_joint_AUROC_draws",
+    "S12k_calendar_windows",
     "S12m_group_decomposition",
     "S12n_paired_windows",
     "S12o_control_contributions",
@@ -32,6 +35,10 @@ TABLES = [
     "S12z_source_comparisons",
     "S19f_probability_diagnostics",
     "S19g_aggregation_pairs",
+    "S19h_paired_resampling",
+    "S19i_ensemble_pairs",
+    "S19j_paired_maxima",
+    "S19l_candidate_panels",
 ]
 
 
@@ -43,7 +50,7 @@ def verify_files(archive):
         require(sha256_file(archive / name) == digest, "Check file digest in S10a for " + name)
 
 
-def inputs(archive):
+def inputs(archive, *, with_ids=False):
     verify_files(archive)
     reg = pd.read_csv(archive / "master_prediction_registry.csv.gz", float_precision="round_trip")
     order = pd.read_csv(archive / "master_specimen_order.csv")
@@ -60,6 +67,7 @@ def inputs(archive):
     n = counts.to_numpy()
     days = 7 * order.week_num.to_numpy()
     require(np.isfinite(days).all(), "Missing visit week")
+    require(not groups.week_num.diff().lt(0).any(), "Visit week decreases with rank")
     chunks = pd.read_csv(archive / "master_shared_weights_2000.csv.gz", chunksize=100000)
     raw = pd.concat([f.loc[f.direction.isin(SOURCES.values())] for f in chunks])
     weights = None
@@ -92,7 +100,8 @@ def inputs(archive):
             )
             panels[label, model] = x
     require(y.sum() == 103 and (n[y == 1] > 1).sum() == 84 and min(n[y == 0]) >= 5, "Unexpected visit counts")
-    return panels, n, y, days, weights.to_numpy(float)
+    data = panels, n, y, days, weights.to_numpy(float)
+    return (*data, counts.index) if with_ids else data
 
 
 def kernels(v, n, y):
@@ -280,6 +289,45 @@ def conditional(meta, full, early, a, b, repeat, out):
                 out["S12t"].append(dict(**info, comparison=name, **row))
 
 
+def calendar_windows(x, n, y, days, w):
+    """Compare deadlines in the same day-14 cohort, inheriting each parent draw."""
+    starts = np.r_[0, np.cumsum(n)[:-1]]
+    early = days[starts] <= 14
+    mask = np.repeat(early, n)
+    labels = y[early]
+    counts = np.vstack([np.ones(len(n)), w])[:, early]
+    a, b = counts[:, labels == 1], counts[:, labels == 0]
+    denom = a.sum(1) * b.sum(1)
+    require((denom > 0).all(), "Missing class in day-14 subset")
+
+    def score(mat):
+        return ((a @ mat) * b).sum(1) / denom
+
+    c, e = {}, {}
+    for key, day in (("14d", 14), ("28d", 28), ("90d", 90), ("all", np.inf)):
+        use = mask & (days <= day)
+        sizes = np.add.reduceat(use.astype(int), starts)[early]
+        mats = np.mean([kernels(row[use], sizes, labels)[0] for row in x], axis=0)
+        if key == "14d":
+            c["first"] = score(mats[0])
+        c[key], e[key] = score(mats[3]), score(mats[4])
+    result = {"n_participants": int(early.sum()), **{"C_" + k: v[0] for k, v in c.items()}}
+    for end, start in [("28d", "14d"), ("90d", "14d"), ("90d", "first"), ("all", "14d")]:
+        d = (c[end] - c[start]) * 100
+        lo, hi = np.quantile(d[1:], [0.025, 0.975])
+        result[f"delta_{end}_minus_{start}_pp"] = d[0]
+        result[f"ci_{end}_{start}_lo_pp"] = lo
+        result[f"ci_{end}_{start}_hi_pp"] = hi
+        result[f"excl_0_{end}_{start}"] = bool(lo > 100 * TOL or hi < -100 * TOL)
+    window = e["90d"] - e["14d"]
+    averaging = (c["90d"] - e["90d"]) - (c["14d"] - e["14d"])
+    np.testing.assert_allclose(window + averaging, c["90d"] - c["14d"], rtol=0, atol=2e-14)
+    for name, v in (("window", window), ("averaging_change", averaging)):
+        result[name + "_pp"] = 100 * v[0]
+        result[name + "_lo_pp"], result[name + "_hi_pp"] = np.quantile(100 * v[1:], [0.025, 0.975])
+    return dict(result, E_14d=e["14d"][0], E_90d=e["90d"][0], draws=len(w))
+
+
 def window_comparisons(x, n, y, days, full, two, a, b, extra):
     metrics = as_metrics(full)
     windows = []
@@ -397,31 +445,111 @@ def paths(meta, x, n, y, out):
     full = combine(all_runs)
     out["S12u"].append(dict(**meta, path="C", **run_summary(controls(full[0]))))
     out["S19f"].append(probability_diagnostics(meta, stats[:-1], full[0]))
-    return full, combine(two_runs), all_runs[:-1], np.mean(medians[:-1], axis=0)
+    return full, combine(two_runs), all_runs[:-1], combine(medians)
 
 
-def aggregation_pairs(changes):
+def aggregation_pairs(changes, winners=None):
     """Compare absolute within-source gaps in each shared participant draw."""
-    rows = []
+    rows, gaps, signed_limits = [], [], []
     for source in SOURCES:
         for left, right in combinations(MODELS, 2):
-            mean, median = np.abs(changes[source, left] - changes[source, right])
+            signed = changes[source, left] - changes[source, right]
+            mean, median = np.abs(signed)
+            gaps.append([mean[1:], median[1:]])
+            x, y = signed[:, 0]
             reduction = mean - median
             lo, hi = np.quantile(reduction[1:], (0.025, 0.975), method="linear")
+            signed_limits.append(np.quantile(signed[0, 1:] - signed[1, 1:], (0.025, 0.975)))
             rows.append(dict(source=source, model_a=left, model_b=right,
                              mean_gap_pp=100 * mean[0], median_gap_pp=100 * median[0],
                              reduction_pp=100 * reduction[0], draw_q025_pp=100 * lo,
-                             draw_q975_pp=100 * hi, narrower_draws=int((reduction[1:] > TOL).sum())))
+                             draw_q975_pp=100 * hi, narrower_draws=int((reduction[1:] > TOL).sum()),
+                             mean_signed_pp=100 * x, median_signed_pp=100 * y,
+                             order_reversed=int(min(x, y) < -TOL and max(x, y) > TOL)))
     pairs = pd.DataFrame(rows)
+    gaps = np.asarray(gaps)
     for i, rule in enumerate(("mean", "median")):
         gap = pairs[rule + "_gap_pp"].to_numpy()
         ranks = 1 + (gap[:, None] - gap > 100 * TOL).sum(axis=0)
         pairs.insert(6 + i, rule + "_rank", ranks)
+        pairs[rule + "_max_share"] = max_shares(gaps[:, i, :]) / gaps.shape[2]
+        if winners is not None:
+            names = [f"{r.source}/{SHORT[r.model_a]}/{SHORT[r.model_b]}" for r in pairs.itertuples()]
+            top = gaps[:, i, :].max(axis=0) - gaps[:, i, :] <= TOL
+            winners[rule] = ["|".join(names[j] for j in np.flatnonzero(col)) for col in top.T]
+    if winners is not None:
+        cutoff = np.partition(gaps, -5, axis=0)[-5]
+        in_top = cutoff - gaps <= TOL
+        winners["top5_overlap"] = in_top.all(axis=1).sum(axis=0)
+    pairs[["signed_q025_pp", "signed_q975_pp"]] = 100 * np.asarray(signed_limits)
     return pairs.sort_values("mean_rank", kind="stable").reset_index(drop=True)
 
 
-def run(archive):
-    panels, n, y, days, w = inputs(archive)
+SITES = ("Cedars-Sinai", "Cincinnati", "Emory", "MGH", "MGH Pediatrics")
+SITE_DIGEST = "73ce6f138241181a76593389e9e6e731b1f5ccc3e32ec41042c53d283f8ff606"
+
+
+def read_sites(path, participants):
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    require(list(frame) == ["participant_id", "site"], "Expected participant_id and site")
+    sites = frame.set_index("participant_id", verify_integrity=True).site
+    require(set(sites.index) == set(participants), "Site roster differs from HMP2")
+    require(set(sites) == set(SITES), "Unexpected or missing HMP2 site")
+    require(sha256_file(path) == SITE_DIGEST, "Check site file digest in S10a")
+    return sites.loc[participants].to_numpy()
+
+
+def site_pairs(label, model, metrics, median, y, sites):
+    """Score case-control pairs directly, giving each pair equal weight."""
+    same = sites[y == 1, None] == sites[None, y == 0]
+    for tag, take in (("same", same), ("cross", ~same)):
+        first = metrics["first"][take].mean()
+        avg = metrics["control_mean"][take].mean()
+        med = median[take].mean()
+        yield dict(source=label, model=SHORT[model], path="C", pair_type=tag, n_pairs=take.sum(),
+                   first_auc=first, control_mean_auc=avg, control_median_auc=med,
+                   mean_pp=100 * (avg - first), median_pp=100 * (med - first))
+
+
+def candidate_panels(path, pairs):
+    """Re-rank within each panel, including ties at the fifth largest gap."""
+    no_mlp = (pairs.model_a != MLP) & (pairs.model_b != MLP)
+    for scope, panel in (("all", pairs), ("primary", pairs[pairs.source != "Nielsen-full"]),
+                         ("no_MLP", pairs[no_mlp])):
+        delta = panel.reduction_pp
+        row = dict(path=path, scope=scope, pairs=len(panel), smaller=(delta > 100 * TOL).sum(),
+                   larger=(delta < -100 * TOL).sum(), reversals=panel.order_reversed.sum())
+        sets = []
+        for rule in ("mean", "median"):
+            gap = panel[rule + "_gap_pp"]
+            sets.append(set(gap[gap >= gap.nlargest(5).min() - 100 * TOL].index))
+            leaders = panel[gap >= gap.max() - 100 * TOL]
+            row[rule + "_max_pp"] = gap.max()
+            row[rule + "_winner"] = "|".join(
+                f"{r.source}/{SHORT[r.model_a]}/{SHORT[r.model_b]}" for r in leaders.itertuples())
+        row["top5_overlap"] = len(sets[0] & sets[1])
+        yield row
+
+
+def site_rows(label, model, metrics, median, n, y, sites):
+    """Path C on the remaining case-control pairs after omitting one site."""
+    for site in SITES:
+        keep = sites != site
+        cases, controls = keep[y == 1], keep[y == 0]
+        require(cases.any() and controls.any(), "Site omission leaves only one class")
+        idx = np.ix_(cases, controls)
+        first = metrics["first"][idx].mean()
+        avg = metrics["control_mean"][idx].mean()
+        med = median[idx].mean()
+        yield dict(source=label, model=SHORT[model], subset="Omit " + site,
+                   cases=cases.sum(), controls=controls.sum(), retained_specimens=n[keep].sum(),
+                   first_AUROC=first, control_mean_AUROC=avg, control_only_pp=100 * (avg - first),
+                   control_median_AUROC=med, control_median_pp=100 * (med - first))
+
+
+def run(archive, sites_path=None):
+    panels, n, y, days, w, ids = inputs(archive, with_ids=True)
+    sites = read_sites(sites_path, ids) if sites_path is not None else None
     a, b = w[:, y == 1], w[:, y == 0]
     pos, neg = np.vstack([np.ones(103), a]), np.vstack([np.ones(27), b])
     repeat = n[y == 1] > 1
@@ -435,20 +563,27 @@ def run(archive):
         ),
     }
     out = {name.split("_")[0]: [] for name in TABLES}
-    paired, sources, changes = {}, {}, {}
+    paired, sources, changes, ensemble, d_scores = {}, {}, {}, {}, {}
     den = pos.sum(1) * neg.sum(1)
     for label, direction in SOURCES.items():
-        pair = {}
+        pair, control = {}, {}
         for model in MODELS:
             x = panels[label, model]
             meta = dict(source=label, model=model)
             full, two, runs, median = paths(meta, x, n, y, out)
             conditional(meta, full, two, a, b, repeat, out)
+            out["S12k"].append(dict(direction=direction, label=label + " -> HMP2-full",
+                                    model=model, **calendar_windows(x, n, y, days, w)))
             metrics = as_metrics(full[0])
-            changes[label, model] = np.stack([
-                ((pos @ k) * neg).sum(1) / den
-                for k in (metrics["control"], median - metrics["first"])
-            ])
+            if sites is not None:
+                out.setdefault("S19k", []).extend(site_pairs(label, model, metrics, median[0], y, sites))
+                out.setdefault("S12p", []).extend(site_rows(label, model, metrics, median[0], n, y, sites))
+            for j, dest in enumerate((changes, ensemble)):
+                scores = as_metrics(full[j])
+                dest[label, model] = np.stack([
+                    ((pos @ k) * neg).sum(1) / den
+                    for k in (scores["control"], median[j] - scores["first"])
+                ])
             for key, rows in [
                 ("S12m", evaluate_pairs(metrics, a, b)),
                 ("S12n", window_comparisons(x, n, y, days, full[0], two[0], a, b, extra)),
@@ -457,7 +592,12 @@ def run(archive):
                 out[key].extend(dict(direction=direction, model=model, **row) for row in rows)
             if model in (L2, MLP):
                 pair[model] = (full, two)
+                control[model] = np.stack([full[:, 1] - full[:, 0], median - full[:, 0]], axis=1)
                 sources[label, model] = evaluate([source_metrics(k) for k in runs], pos, neg)
+                if label == "Nielsen-full":
+                    first, mean = full[1, :2]
+                    for term, k in zip(("first", "control_mean", "control_median"), (first, mean, median[1])):
+                        d_scores[PANELS[label, model] + "_D_" + term] = ((pos @ k) * neg).sum(1) / den
             if (label, model) in PANELS:
                 name = PANELS[label, model]
                 for term in (
@@ -472,20 +612,34 @@ def run(archive):
                     paired[name + "_" + term] = ((pos @ metrics[term]) * neg).sum(1) / den
         full, two = (u - v for u, v in zip(pair[L2], pair[MLP]))
         conditional(dict(source=label, model=PAIR), full, two, a, b, repeat, out)
+        if label == "Nielsen-full":
+            out["S19h"] = paired_resampling(label, control[L2] - control[MLP],
+                                            changes[label, L2] - changes[label, MLP],
+                                            ensemble[label, L2] - ensemble[label, MLP])
 
     out["S12w"], out["S12x"], out["S12y"], out["S12z"], medians = sensitivity_tables(
         panels, n, y, pos, neg, sources
     )
-    out["S19g"] = aggregation_pairs(changes)
-    # Sort all 23 AUROCs together by the first 21 columns.
+    winners = {}
+    for table, path, data in (("S19g", "C", changes), ("S19i", "D", ensemble)):
+        top = {}
+        out[table] = aggregation_pairs(data, top)
+        out["S19l"].extend(candidate_panels(path, out[table]))
+        winners.update({path + "_" + key: names for key, names in top.items()})
+    # Sort all 29 AUROCs and the paired winners together by the first 21 scores.
     sort_keys = list(paired)
     for model in (L2, MLP):
         key = ("Nielsen-full", model)
         np.testing.assert_allclose(medians[key] - paired[PANELS[key] + "_first"],
                                    changes[key][1], atol=2e-14, rtol=0)
         paired[PANELS[key] + "_control_median"] = medians[key]
-    scores = pd.DataFrame(paired)
-    out["S10d"] = pd.concat([scores.iloc[:1], scores.iloc[1:].sort_values(sort_keys)], ignore_index=True)
+    scores = pd.DataFrame(paired | d_scores)
+    draws = scores.iloc[1:].sort_values(sort_keys)
+    out["S10d"] = pd.concat([scores.iloc[:1], draws], ignore_index=True)
+    selected = pd.DataFrame(winners, index=scores.index[1:]).loc[draws.index].reset_index(drop=True)
+    selected = selected[["C_mean", "C_median", "D_mean", "D_median", "C_top5_overlap", "D_top5_overlap"]]
+    selected.insert(0, "joint_row", np.arange(1, len(scores)))
+    out["S19j"] = selected
     out["S10d"].insert(0, "joint_row", np.arange(len(scores)))
     stats = {(row["source"], row["model"]): row for row in out["S19f"]}
     out["S19f"] = [
@@ -500,10 +654,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("results/analysis"))
+    parser.add_argument("--sites", type=Path, help="Optional hmp2_sites.csv from S10a for S12p and S19k")
     args = parser.parse_args()
-    out = run(args.archive)
+    out = run(args.archive, args.sites)
     args.output.mkdir(parents=True, exist_ok=True)
-    for name in TABLES:
+    for name in TABLES + (["S12p_site_omissions", "S19k_site_pairs"] if args.sites else []):
         key = name.split("_")[0]
         table = pd.DataFrame(out[key])
         table.to_csv(args.output / f"Supplementary_Table_{name}.csv", index=False)

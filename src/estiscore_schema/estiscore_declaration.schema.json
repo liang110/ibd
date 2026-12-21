@@ -37,39 +37,24 @@
       "not": {"required": ["model"]}
     }
   ],
+  "$defs": {
+    "identifier": {"type": "string", "minLength": 1, "not": {"pattern": "^\\s|\\s$"}}
+  },
   "properties": {
     "schema_version": {
       "const": "1.0"
     },
-    "direction": {
-      "type": "string",
-      "minLength": 1
-    },
-    "target": {
-      "type": "string",
-      "minLength": 1
-    },
-    "model": {
-      "type": "string",
-      "minLength": 1
-    },
+    "direction": {"$ref": "#/$defs/identifier"},
+    "target": {"$ref": "#/$defs/identifier"},
+    "model": {"$ref": "#/$defs/identifier"},
     "models": {
       "type": "array",
       "minItems": 2,
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "minLength": 1
-      }
+      "items": {"$ref": "#/$defs/identifier"}
     },
-    "endpoint": {
-      "type": "string",
-      "minLength": 1
-    },
-    "positive_class": {
-      "type": "string",
-      "minLength": 1
-    },
+    "endpoint": {"$ref": "#/$defs/identifier"},
+    "positive_class": {"$ref": "#/$defs/identifier"},
     "positive_label": {
       "const": 1
     },
@@ -113,10 +98,7 @@
         "days_since_enrollment"
       ]
     },
-    "order_basis": {
-      "type": "string",
-      "minLength": 1
-    },
+    "order_basis": {"$ref": "#/$defs/identifier"},
     "expected_runs": {
       "type": "array",
       "minItems": 1,

@@ -5,7 +5,9 @@ import argparse
 import hashlib
 import importlib.resources
 import json
+import re
 import warnings
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
@@ -56,6 +58,7 @@ CANONICAL_PAIRS = [
 ]
 NEAR_ZERO_TOL = 1e-12
 BCA_ROUNDOFF = 32 * np.finfo(np.float64).eps
+DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def sha256_file(path: Path) -> str:
@@ -185,6 +188,8 @@ def _declared_models(declaration: dict) -> list[str]:
 
 def validate_declaration(declaration: dict) -> None:
     """Enforce EstiScore JSON schema contract and semantic validation checks (Rules 5-7)."""
+    if isinstance(declaration, dict) and "calendar_window_days" in declaration:
+        _calendar_limit(declaration["calendar_window_days"])
     error = next(VALIDATOR.iter_errors(declaration), None)
     if error is not None:
         path = error.json_path
@@ -214,7 +219,7 @@ def _canonical_columns(columns) -> list[str]:
         "replicate_id": "replicate",
         "multiplicity": "weight",
     }
-    names = [str(c).strip() for c in columns]
+    names = ["" if c is None else str(c).strip() for c in columns]
     if not all(names) or len(set(names)) != len(names):
         raise ValueError("Empty or duplicate column name (Rule 1)")
     canonical = [aliases.get(c, c) for c in names]
@@ -227,11 +232,99 @@ def read_table(path: Path) -> pd.DataFrame:
     # Read the header as data before pandas can suffix duplicate names.
     raw = pd.read_csv(path, header=None, nrows=1, dtype=str, keep_default_na=False)
     cols = _canonical_columns(raw.iloc[0])
-    ids = {"direction", "target", "model", "sample_id", "bootstrap_cluster"}
-    return pd.read_csv(
+    # Preserve numeric tokens until the selected panel is known. In particular, pandas
+    # would infer TRUE/FALSE as bool and round some fractional identifiers to integers.
+    as_text = {
+        "direction", "target", "model", "sample_id", "bootstrap_cluster", "probability",
+        "outcome_ibd", "split", "retained_order", "days_since_enrollment", "replicate", "weight",
+    }
+    frame = pd.read_csv(
         path, header=0, names=cols, float_precision="round_trip", keep_default_na=False,
-        dtype={c: str for c in cols if c in ids},
+        dtype={c: str for c in cols if c in as_text},
     )
+    if not isinstance(frame.index, pd.RangeIndex):
+        raise ValueError("More data fields than header columns (Rule 1)")
+    # Preserve the numeric API for ordinary integer labels, run IDs and visit indices.
+    for col in ("outcome_ibd", "split", "retained_order", "days_since_enrollment"):
+        if col in frame and frame[col].str.fullmatch(r"[0-9]{1,18}").all():
+            frame[col] = frame[col].astype(np.int64)
+    return frame
+
+
+def _decimal(value) -> Decimal:
+    """Check the supplied decimal token before any binary64 rounding or integer cast."""
+    if isinstance(value, (float, np.float32, np.float64)) and np.isfinite(value):
+        return Decimal.from_float(float(value))
+    token = str(value).strip()
+    if not DECIMAL.fullmatch(token):
+        raise ValueError("Expected a finite decimal number")
+    try:
+        return Decimal(token)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid decimal number") from exc
+
+
+def _calendar_limit(value) -> Decimal:
+    try:
+        limit = _decimal(str(value))
+    except ValueError as exc:
+        raise ValueError("Expected decimal calendar_window_days (Rule 5)") from exc
+    if limit < 0 or not np.isfinite(float(limit)):
+        raise ValueError("Expected finite non-negative calendar_window_days (Rule 5)")
+    return limit
+
+
+def metadata_json(fields: dict) -> str:
+    """Emit flat CLI metadata without rounding decimal day limits through binary64."""
+    def token(value):
+        if isinstance(value, Decimal) and value.is_finite():
+            return str(value)
+        return json.dumps(value, allow_nan=False)
+    items = (f"  {json.dumps(k)}: {token(v)}" for k, v in fields.items())
+    return "{\n" + ",\n".join(items) + "\n}"
+
+
+def _identifiers(values: pd.Series, rule: int) -> pd.Series:
+    names = values.astype(str)
+    keys = names.drop_duplicates()
+    if values.isna().any() or keys.eq("").any() or keys.str.strip().ne(keys).any():
+        raise ValueError(f"Missing, empty or padded {values.name} identifier (Rule {rule})")
+    if values.nunique() > len(keys):
+        raise ValueError(f"Ambiguous {values.name} identifiers after string conversion (Rule {rule})")
+    return names
+
+
+def _integer_column(series: pd.Series, field: str, rule: int, maximum: int = 2**63 - 1) -> np.ndarray:
+    """Normalize equivalent integral tokens without passing identifiers through float."""
+    def parse(value) -> int:
+        if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+            number = int(value)
+        else:
+            number = _decimal(value)
+            if number != number.to_integral_value():
+                raise ValueError
+        if number < 0 or number > maximum:
+            raise ValueError
+        return int(number)
+
+    try:
+        return np.fromiter(map(parse, series), dtype=np.int64, count=len(series))
+    except ValueError as exc:
+        raise ValueError(f"Expected a non-negative integer {field} at most {maximum} (Rule {rule})") from exc
+
+
+def _probability(value) -> float:
+    number = _decimal(value)
+    if not 0 <= number <= 1:
+        raise ValueError("Expected a probability in [0, 1] (Rule 3)")
+    return float(number)
+
+
+def _check_prediction_target(records: pd.DataFrame, selected: pd.Series, target: str | None) -> None:
+    if "target" in records:
+        names = _identifiers(records.loc[selected, "target"], 6)
+        if names.nunique() > 1 or (target is not None and not names.eq(target).all()):
+            raise ValueError("Prediction target disagrees with declared target (Rule 6)")
 
 
 def participant_labels_sha256(pid_list: list[str], py: np.ndarray) -> str:
@@ -240,24 +333,35 @@ def participant_labels_sha256(pid_list: list[str], py: np.ndarray) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def _multiplicities_sha256(replicates, matrix) -> str:
+    """Hash dimensions, sorted draw IDs and counts in lexical participant order as little-endian int64."""
+    digest = hashlib.sha256()
+    for values in (matrix.shape, replicates, matrix):
+        digest.update(np.asarray(values, dtype="<i8", order="C"))
+    return digest.hexdigest()
+
+
 def _validate_order_table(
     sub: pd.DataFrame,
     order: pd.DataFrame,
     declaration: dict,
 ) -> pd.DataFrame:
     """Validate specimen-order alignment and key integrity (Rule 5)."""
-    _canonical_columns(order.columns)
+    order = order.set_axis(_canonical_columns(order.columns), axis=1)
     okey = declaration["order_key"]
     if "target" not in order.columns or "sample_id" not in order.columns or okey not in order.columns:
         raise ValueError(f"Specimen-order table missing required columns ('target', 'sample_id', '{okey}') (Rule 5)")
-    rank_cols = ["sample_id", okey]
+    order_fields = [c for c in ("retained_order", "days_since_enrollment") if c in order]
+    rank_cols = ["sample_id", *order_fields]
     has_order_pid = "bootstrap_cluster" in order.columns
     if has_order_pid:
         rank_cols.append("bootstrap_cluster")
-    ranks = order.loc[order["target"].astype(str).eq(str(declaration["target"])), rank_cols].copy()
+    ranks = order.loc[_identifiers(order["target"], 5).eq(declaration["target"]), rank_cols].copy()
     if ranks.empty:
         raise ValueError(f"Specimen-order table has no rows for target '{declaration['target']}' (Rule 5)")
-    ranks["sample_id"] = ranks["sample_id"].astype(str)
+    if ranks.isna().any().any():
+        raise ValueError("Missing specimen-order identifier or visit field (Rule 5)")
+    ranks["sample_id"] = _identifiers(ranks["sample_id"], 5)
     if ranks["sample_id"].duplicated().any():
         raise ValueError("Duplicated specimen-order keys (Rule 5)")
 
@@ -271,7 +375,7 @@ def _validate_order_table(
         )
 
     if has_order_pid:
-        ranks["bootstrap_cluster"] = ranks["bootstrap_cluster"].astype(str)
+        ranks["bootstrap_cluster"] = _identifiers(ranks["bootstrap_cluster"], 5)
         ranks = ranks.rename(columns={"bootstrap_cluster": "_order_participant_id"})
     samples = sub[["sample_id", "bootstrap_cluster"]].drop_duplicates().merge(
         ranks, on="sample_id", how="left", validate="one_to_one"
@@ -281,28 +385,26 @@ def _validate_order_table(
     if has_order_pid and not samples["bootstrap_cluster"].eq(samples["_order_participant_id"]).all():
         raise ValueError("Specimen-order participant_id disagrees with prediction registry participant_id (Rule 5)")
 
-    if okey == "days_since_enrollment":
+    if "days_since_enrollment" in samples:
         try:
-            days = pd.to_numeric(samples[okey], errors="raise").to_numpy(dtype=np.float64)
-        except Exception as exc:
+            days = samples["days_since_enrollment"].astype(str).map(_decimal)
+        except ValueError as exc:
             raise ValueError("Non-numeric days_since_enrollment value detected (Rule 5)") from exc
-        if not np.isfinite(days).all() or (days < 0).any():
+        if not np.isfinite(days.to_numpy(dtype=np.float64)).all() or (days < 0).any():
             raise ValueError("Non-finite or negative days_since_enrollment not permitted (Rule 5)")
-        samples[okey] = days
+        samples["days_since_enrollment"] = days
+    if "retained_order" not in samples:
         return samples
 
-    try:
-        rord_num = pd.to_numeric(samples[okey], errors="raise").to_numpy(dtype=np.float64)
-    except Exception as exc:
-        raise ValueError("Non-integer retained_order value detected (Rule 5)") from exc
-    if not np.isfinite(rord_num).all() or not np.all(np.equal(np.mod(rord_num, 1.0), 0.0)):
-        raise ValueError("Non-integer retained_order value detected (Rule 5)")
-    samples[okey] = rord_num.astype(np.int64)
-    if samples.duplicated(["bootstrap_cluster", okey]).any():
+    samples["retained_order"] = _integer_column(samples["retained_order"], "retained_order", 5)
+    if samples.duplicated(["bootstrap_cluster", "retained_order"]).any():
         raise ValueError("Tied within-participant retained_order ranks (Rule 5)")
-    for pid, grp in samples.groupby("bootstrap_cluster"):
-        if not np.array_equal(np.sort(grp[okey].to_numpy()), np.arange(1, len(grp) + 1)):
+    # Both fields, when supplied, describe the same chronology. Ranks break same-day ties.
+    for pid, grp in samples.sort_values("retained_order").groupby("bootstrap_cluster"):
+        if not np.array_equal(grp["retained_order"].to_numpy(), np.arange(1, len(grp) + 1)):
             raise ValueError(f"Incomplete or non-contiguous retained_order for participant {pid} (Rule 5)")
+        if "days_since_enrollment" in grp and not grp["days_since_enrollment"].is_monotonic_increasing:
+            raise ValueError("days_since_enrollment decreases in retained_order sequence (Rule 5)")
     return samples
 
 
@@ -313,47 +415,37 @@ def select_records_for_model(
     model_name: str,
 ) -> pd.DataFrame:
     """Validate and filter prediction records for a single model (Rules 1-5)."""
-    _canonical_columns(frame.columns)
+    return _apply_eligibility(_full_model_records(frame, declaration, model_name), order, declaration)
+
+
+def _full_model_records(frame: pd.DataFrame, declaration: dict, model_name: str) -> pd.DataFrame:
+    frame = frame.set_axis(_canonical_columns(frame.columns), axis=1, copy=False)
     required = ["sample_id", "bootstrap_cluster", "split", "outcome_ibd", "probability"]
     missing_cols = [c for c in ["direction", "model", *required] if c not in frame.columns]
     if missing_cols:
         raise ValueError(f"Missing required prediction columns {missing_cols} (Rule 1)")
 
-    sub = frame.loc[
-        (frame["direction"].astype(str) == str(declaration["direction"]))
-        & (frame["model"].astype(str) == str(model_name)),
-        required,
-    ].copy()
+    selected = _identifiers(frame["direction"], 1).eq(declaration["direction"]) & (
+        _identifiers(frame["model"], 1).eq(model_name)
+    )
+    _check_prediction_target(frame, selected, declaration["target"])
+    sub = frame.loc[selected, required].copy()
     if sub.empty or sub.isna().any().any():
         raise ValueError(f"Empty or missing prediction records for '{model_name}' (Rule 1)")
-    sub["sample_id"] = sub["sample_id"].astype(str)
-    sub["bootstrap_cluster"] = sub["bootstrap_cluster"].astype(str)
-    if sub["sample_id"].str.strip().eq("").any() or sub["bootstrap_cluster"].str.strip().eq("").any():
-        raise ValueError(f"Missing specimen or participant identifiers for '{model_name}' (Rule 1)")
+    for field in ("sample_id", "bootstrap_cluster"):
+        sub[field] = _identifiers(sub[field], 1)
 
-    try:
-        split_num = pd.to_numeric(sub["split"], errors="raise").to_numpy(dtype=np.float64)
-    except Exception as exc:
-        raise ValueError(f"Non-integer run_id/split value for '{model_name}' (Rule 4)") from exc
-    if not np.isfinite(split_num).all() or not np.all(np.equal(np.mod(split_num, 1.0), 0.0)):
-        raise ValueError(f"Non-integer run_id/split value for '{model_name}' (Rule 4)")
-    sub["split"] = split_num.astype(np.int64)
+    sub["split"] = _integer_column(sub["split"], "run_id/split", 4)
 
     if sub.duplicated(["sample_id", "split"]).any():
         raise ValueError(f"Duplicate (direction, model, run_id, sample_id) keys for '{model_name}' (Rule 1)")
 
-    try:
-        y_num = pd.to_numeric(sub["outcome_ibd"], errors="raise").to_numpy(dtype=np.float64)
-    except Exception as exc:
-        raise ValueError(f"Non-numeric outcome_ibd value for '{model_name}' (Rule 2)") from exc
-    if not np.isfinite(y_num).all() or not np.all(np.isin(y_num, [0.0, 1.0])):
-        raise ValueError(f"Invalid non-binary outcome_ibd label for '{model_name}' (Rule 2)")
-    sub["outcome_ibd"] = y_num.astype(np.int64)
+    sub["outcome_ibd"] = _integer_column(sub["outcome_ibd"], "outcome_ibd", 2, maximum=1)
 
     try:
-        sub["probability"] = np.fromiter(map(float, sub["probability"]), dtype=np.float64, count=len(sub))
-    except Exception as exc:
-        raise ValueError(f"Non-numeric probability value for '{model_name}' (Rule 3)") from exc
+        sub["probability"] = np.fromiter(map(_probability, sub["probability"]), dtype=np.float64, count=len(sub))
+    except ValueError as exc:
+        raise ValueError(f"Invalid probability outside the numeric [0, 1] contract for '{model_name}' (Rule 3)") from exc
 
     # Rule 2: within-participant constant binary label policy
     if not sub.groupby("sample_id")[["bootstrap_cluster", "outcome_ibd"]].nunique().eq(1).all().all():
@@ -363,19 +455,17 @@ def select_records_for_model(
             f"Conflicting outcome_ibd within participant violating constant_within_participant for '{model_name}' (Rule 2)"
         )
 
-    # Rule 3: finite probabilities strictly within [0, 1] (no clipping)
-    if not (np.isfinite(sub["probability"]).all() and sub["probability"].between(0.0, 1.0).all()):
-        raise ValueError(
-            f"Non-finite or out-of-range probability outside [0, 1] for '{model_name}'; diagnose and re-export upstream (Rule 3)"
-        )
-
     # Rule 4: complete run x specimen coverage grid
     if set(sub["split"]) != set(declaration["expected_runs"]):
         raise ValueError(f"Incomplete or mismatched source-run panel for '{model_name}' (Rule 4)")
     if not sub.groupby("sample_id")["split"].size().eq(len(declaration["expected_runs"])).all():
         raise ValueError(f"Incomplete run-by-specimen grid for '{model_name}' (Rule 4)")
 
-    # Rule 5: validate order table whenever supplied (including under all_retained), then filter
+    return sub
+
+
+def _apply_eligibility(sub: pd.DataFrame, order: pd.DataFrame | None, declaration: dict) -> pd.DataFrame:
+    """Use the same specimen roster and order checks for weighting and scoring."""
     elig = declaration["eligibility"]
     if elig == "all_retained":
         if order is not None:
@@ -388,14 +478,37 @@ def select_records_for_model(
     samples = _validate_order_table(sub, order, declaration)
     okey = declaration["order_key"]
     if elig == "within_days_k":
-        kept = samples.loc[samples[okey] <= float(declaration["calendar_window_days"]), "sample_id"]
+        limit = _calendar_limit(declaration.get("calendar_window_days"))
+        kept = samples.loc[samples[okey] <= limit, "sample_id"]
         if kept.empty:
             raise ValueError("No specimens retained within declared calendar_window_days (Rule 5)")
         return sub.loc[sub["sample_id"].isin(kept)].copy()
 
-    cap = {"earliest_retained": 1, "first_two_retained": 2, "first_three_retained": 3}[elig]
+    cap = {"earliest_retained": 1, "first_two_retained": 2, "first_three_retained": 3}.get(elig)
+    if cap is None:
+        raise ValueError("Unknown eligibility (Rule 5)")
     kept = samples.loc[samples[okey] <= cap, "sample_id"]
     return sub.loc[sub["sample_id"].isin(kept)].copy()
+
+
+def _rejection_count(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 0:
+        raise ValueError("n_rejected_one_class_draws must be a non-negative integer (Rule 7)")
+    return int(value)
+
+
+def _generation_rejections(weights, manifest, supplied) -> int | None:
+    """Generation rejects are outside the supplied draw matrix."""
+    if supplied is not None:
+        supplied = _rejection_count(supplied)
+    if manifest is None:
+        manifest = weights.attrs.get("weights_manifest")
+    if manifest is None:
+        return supplied
+    recorded = _rejection_count(manifest.get("n_rejected_one_class_draws"))
+    if supplied is not None and recorded != supplied:
+        raise ValueError("Generation rejection count disagrees with weights manifest (Rule 7)")
+    return recorded
 
 
 def validate_weights_and_extract(
@@ -406,17 +519,21 @@ def validate_weights_and_extract(
     weights_manifest: dict | None = None,
 ) -> tuple[np.ndarray, int, int]:
     """Enforce Rule 7 (weights matrix integrity, participant alignment, and valid two-class draws)."""
-    _canonical_columns(weights.columns)
+    weights = weights.set_axis(_canonical_columns(weights.columns), axis=1, copy=False)
     req_w = ["direction", "replicate", "bootstrap_cluster", "weight"]
     missing_w = [c for c in req_w if c not in weights.columns]
     if missing_w:
         raise ValueError(f"Weights table missing columns {missing_w} (Rule 7)")
 
-    local_w = weights.loc[weights["direction"].astype(str).eq(str(declaration["direction"]))].copy()
+    selected = _identifiers(weights["direction"], 7).eq(declaration["direction"])
+    local_w = weights.loc[selected, req_w].copy()
+    local_w["replicate"] = _integer_column(local_w["replicate"], "replicate index", 7)
     if local_w.empty or local_w["replicate"].nunique() != declaration["expected_draws"]:
         raise ValueError("Requested draw set does not match expected_draws (Rule 7)")
-    local_w["bootstrap_cluster"] = local_w["bootstrap_cluster"].astype(str)
-    if local_w.duplicated(["replicate", "bootstrap_cluster"]).any() or local_w.isna().any().any():
+    if local_w.isna().any().any():
+        raise ValueError("Missing participant bootstrap multiplicities (Rule 7)")
+    local_w["bootstrap_cluster"] = _identifiers(local_w["bootstrap_cluster"], 7)
+    if local_w.duplicated(["replicate", "bootstrap_cluster"]).any():
         raise ValueError("Missing or duplicate participant bootstrap multiplicities (Rule 7)")
 
     weight_pids = set(local_w["bootstrap_cluster"].unique())
@@ -427,21 +544,7 @@ def validate_weights_and_extract(
             f"(extra={len(weight_pids - target_pids)}, missing={len(target_pids - weight_pids)}) (Rule 7)"
         )
 
-    try:
-        w_num = pd.to_numeric(local_w["weight"], errors="raise").to_numpy(dtype=np.float64)
-    except Exception as exc:
-        raise ValueError("Non-numeric bootstrap multiplicity detected (Rule 7)") from exc
-    if not np.isfinite(w_num).all() or (w_num < 0).any() or not np.all(np.equal(np.mod(w_num, 1.0), 0.0)):
-        raise ValueError("Negative or non-integer bootstrap multiplicity detected (Rule 7)")
-    local_w["weight"] = w_num
-
-    try:
-        rep_num = pd.to_numeric(local_w["replicate"], errors="raise").to_numpy(dtype=np.float64)
-    except Exception as exc:
-        raise ValueError("Non-integer replicate index in weights table (Rule 7)") from exc
-    if not np.isfinite(rep_num).all() or not np.all(np.equal(np.mod(rep_num, 1.0), 0.0)):
-        raise ValueError("Non-integer replicate index in weights table (Rule 7)")
-    local_w["replicate"] = rep_num.astype(np.int64)
+    local_w["weight"] = _integer_column(local_w["weight"], "bootstrap multiplicity", 7, maximum=len(pid_list))
 
     w_piv = (
         local_w.pivot(index="replicate", columns="bootstrap_cluster", values="weight")
@@ -466,10 +569,14 @@ def validate_weights_and_extract(
     valid_mask = (positive > 0) & (positive < len(pid_list))
     valid_count = int(valid_mask.sum())
     rejected_count = int((~valid_mask).sum())
+    if len(w_piv) != declaration["expected_draws"] or valid_count + rejected_count != len(w_piv):
+        raise ValueError("Draw matrix size or accepted/rejected counts disagree with expected_draws (Rule 7)")
     manifest = weights_manifest if weights_manifest is not None else weights.attrs.get("weights_manifest")
     if manifest is not None:
+        if not isinstance(manifest, dict):
+            raise ValueError("Expected a weights manifest object (Rule 7)")
         scheme = manifest.get("resampling_scheme")
-        if scheme not in {"class_stratified_multinomial", "unstratified_multinomial"}:
+        if scheme not in ("class_stratified_multinomial", "unstratified_multinomial"):
             raise ValueError("Missing or unknown resampling scheme (Rule 7)")
         stratified = scheme == "class_stratified_multinomial"
         expected = {
@@ -479,14 +586,21 @@ def validate_weights_and_extract(
             "n_participants": len(pid_list),
             "n_positive_participants": n_pos,
             "n_negative_participants": len(pid_list) - n_pos,
+            "participant_labels_sha256": participant_labels_sha256(pid_list, py),
         }
-        if stratified or "participant_labels_sha256" in manifest:
-            expected["participant_labels_sha256"] = participant_labels_sha256(pid_list, py)
         for key, value in expected.items():
-            if manifest.get(key) != value:
+            actual = manifest.get(key)
+            if actual != value or (isinstance(value, int) and type(actual) is not int):
                 raise ValueError(f"Weights manifest disagrees with {key} (Rule 7)")
+        rejected = _rejection_count(manifest.get("n_rejected_one_class_draws"))
+        if stratified and rejected:
+            raise ValueError("Class-stratified generation cannot reject one-class draws (Rule 7)")
         if stratified and not np.all(positive == n_pos):
             raise ValueError("Class-stratified draws must preserve both class counts in every replicate (Rule 7)")
+        if "multiplicities_sha256" in manifest:
+            actual = _multiplicities_sha256(w_piv.index, w_piv.sort_index(axis=1).to_numpy())
+            if actual != manifest["multiplicities_sha256"]:
+                raise ValueError("Weights manifest disagrees with multiplicities_sha256 (Rule 7)")
     else:
         stratified = valid_count >= 10 and np.all(positive[valid_mask] == n_pos)
 
@@ -502,11 +616,20 @@ def validate_weights_and_extract(
             f"below min_valid_draws={declaration['min_valid_draws']} (Rule 7)"
         )
 
-    pw_all = np.vstack([np.ones((1, len(pid_list)), dtype=np.float64), pw_boot[valid_mask]])
+    accepted = pw_boot[valid_mask]
+    if valid_count > 1 and np.all(accepted == accepted[0]):
+        warnings.warn(
+            "All accepted bootstrap draws have identical participant weights. "
+            "Check the supplied counts before interpreting zero-width intervals.",
+            UserWarning,
+        )
+    pw_all = np.vstack([np.ones((1, len(pid_list)), dtype=np.float64), accepted])
     return pw_all, valid_count, rejected_count
 
 
 def _verify_weights_manifest(weights_path: Path, manifest: dict) -> int:
+    if not isinstance(manifest, dict):
+        raise ValueError("Expected a weights manifest object (Rule 7)")
     expected_sha = manifest.get("sha256")
     if not isinstance(expected_sha, str) or not expected_sha.strip():
         raise ValueError("Weights manifest is missing required non-empty 'sha256' digest (Rule 7)")
@@ -515,7 +638,7 @@ def _verify_weights_manifest(weights_path: Path, manifest: dict) -> int:
         raise ValueError(
             f"Weights CSV SHA-256 mismatch against manifest ({actual_sha} != {expected_sha}) (Rule 7)"
         )
-    return int(manifest.get("n_rejected_one_class_draws", 0))
+    return _rejection_count(manifest.get("n_rejected_one_class_draws"))
 
 
 def _midp_counts(boot: np.ndarray, point: float) -> tuple[int, int]:
@@ -535,7 +658,9 @@ def summarize_interval(
     boot = np.asarray(values[1:], dtype=np.float64)
     bmean = float(np.mean(boot))
 
-    if method == "bca_95" and jackknife_values is not None:
+    if method == "bca_95":
+        if jackknife_values is None or np.size(jackknife_values) < 2:
+            raise ValueError("BCa requires leave-one-participant-out jackknife values")
         j_arr = np.asarray(jackknife_values, dtype=np.float64)
         if not np.all(np.isfinite(j_arr)):
             raise ValueError("Non-finite leave-one-out jackknife value encountered under bca_95 (Rule 6)")
@@ -583,6 +708,30 @@ def _task_fields(declaration: dict, py: np.ndarray) -> dict:
     }
 
 
+def _collect_panels(declaration: dict, records: pd.DataFrame, order: pd.DataFrame | None):
+    """Check the full selected model grid and ownership, including out-of-window specimens."""
+    models = _declared_models(declaration)
+    frames = {}
+    reference = None
+    for m in models:
+        full = _full_model_records(records, declaration, m)
+        panel = (
+            full[["sample_id", "bootstrap_cluster", "outcome_ibd"]]
+            .drop_duplicates()
+            .sort_values(["bootstrap_cluster", "sample_id"])
+            .reset_index(drop=True)
+        )
+        if reference is None:
+            reference = panel
+        elif not panel.equals(reference):
+            rule = 5 if order is not None else 7
+            raise ValueError(f"Model '{m}' full specimen/participant panel disagrees with '{models[0]}' (Rule {rule})")
+        frames[m] = _apply_eligibility(full, order, declaration)
+    samples = reference.loc[reference["sample_id"].isin(frames[models[0]]["sample_id"])].reset_index(drop=True)
+    people = samples[["bootstrap_cluster", "outcome_ibd"]].drop_duplicates().reset_index(drop=True)
+    return frames, samples, people
+
+
 def validate_inputs(
     declaration: dict,
     records: pd.DataFrame,
@@ -595,27 +744,7 @@ def validate_inputs(
     """Run all 7 pre-scoring rules without computing scores (--validate-only)."""
     validate_declaration(declaration)
     models = _declared_models(declaration)
-    ref_samples = None
-    ref_people = None
-    for m in models:
-        frame = select_records_for_model(records, order, declaration, m)
-        samples = (
-            frame[["sample_id", "bootstrap_cluster", "outcome_ibd"]]
-            .drop_duplicates()
-            .sort_values(["bootstrap_cluster", "sample_id"])
-            .reset_index(drop=True)
-        )
-        people = (
-            samples[["bootstrap_cluster", "outcome_ibd"]]
-            .drop_duplicates()
-            .sort_values("bootstrap_cluster")
-            .reset_index(drop=True)
-        )
-        if ref_samples is None:
-            ref_samples = samples
-            ref_people = people
-        elif not samples.equals(ref_samples):
-            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7)")
+    _, ref_samples, ref_people = _collect_panels(declaration, records, order)
 
     pid_list = ref_people["bootstrap_cluster"].tolist()
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
@@ -625,6 +754,7 @@ def validate_inputs(
                 "bca_95 requires at least 2 positive and 2 negative eligible participants for finite jackknife (Rule 6)"
             )
     _, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py, weights_manifest)
+    n_rejected_generation_draws = _generation_rejections(weights, weights_manifest, n_rejected_generation_draws)
     out = {
         "status": "PASS",
         **_task_fields(declaration, py),
@@ -636,11 +766,12 @@ def validate_inputs(
         "n_specimens": int(len(ref_samples)),
         "n_participants": int(len(ref_people)),
         "n_runs": int(len(declaration["expected_runs"])),
+        "expected_draws": int(declaration["expected_draws"]),
         "accepted_draws": valid_count,
         "n_rejected_one_class_draws": rejected_count,
     }
     if n_rejected_generation_draws is not None:
-        out["n_rejected_generation_draws"] = int(n_rejected_generation_draws)
+        out["n_rejected_generation_draws"] = n_rejected_generation_draws
     return out
 
 
@@ -777,33 +908,12 @@ def evaluate_full(
     validate_declaration(declaration)
     models = _declared_models(declaration)
 
-    frames_by_model: dict[str, pd.DataFrame] = {}
-    ref_samples = None
-    ref_people = None
-    for m in models:
-        frame = select_records_for_model(records, order, declaration, m)
-        samples = (
-            frame[["sample_id", "bootstrap_cluster", "outcome_ibd"]]
-            .drop_duplicates()
-            .sort_values(["bootstrap_cluster", "sample_id"])
-            .reset_index(drop=True)
-        )
-        people = (
-            samples[["bootstrap_cluster", "outcome_ibd"]]
-            .drop_duplicates()
-            .sort_values("bootstrap_cluster")
-            .reset_index(drop=True)
-        )
-        if ref_samples is None:
-            ref_samples = samples
-            ref_people = people
-        elif not samples.equals(ref_samples):
-            raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7)")
-        frames_by_model[m] = frame
+    frames_by_model, ref_samples, ref_people = _collect_panels(declaration, records, order)
 
     pid_list = ref_people["bootstrap_cluster"].tolist()
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
     pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py, weights_manifest)
+    n_rejected_generation_draws = _generation_rejections(weights, weights_manifest, n_rejected_generation_draws)
 
     # Complete-target prevalences for specimen-weighted (A, B) vs participant-weighted (C, D, E, E_B) objects
     pi_specimen = float(ref_samples["outcome_ibd"].mean())
@@ -837,7 +947,7 @@ def evaluate_full(
             "accepted_draws": valid_count,
             "n_rejected_one_class_draws": rejected_count,
             "n_rejected_generation_draws": (
-                int(n_rejected_generation_draws) if n_rejected_generation_draws is not None else pd.NA
+                n_rejected_generation_draws if n_rejected_generation_draws is not None else pd.NA
             ),
         }
 
@@ -1073,34 +1183,8 @@ def evaluate_window_contrasts(
     shared_metrics = _validate_cross_window_declarations(declaration, baseline_declaration)
     models = _declared_models(declaration)
 
-    def _collect_window_panels(decl_obj: dict):
-        frames_map: dict[str, pd.DataFrame] = {}
-        w_samples = None
-        w_people = None
-        for m in models:
-            fr = select_records_for_model(records, order, decl_obj, m)
-            smp = (
-                fr[["sample_id", "bootstrap_cluster", "outcome_ibd"]]
-                .drop_duplicates()
-                .sort_values(["bootstrap_cluster", "sample_id"])
-                .reset_index(drop=True)
-            )
-            ppl = (
-                smp[["bootstrap_cluster", "outcome_ibd"]]
-                .drop_duplicates()
-                .sort_values("bootstrap_cluster")
-                .reset_index(drop=True)
-            )
-            if w_samples is None:
-                w_samples = smp
-                w_people = ppl
-            elif not smp.equals(w_samples):
-                raise ValueError(f"Model '{m}' eligible specimen/participant panel disagrees with '{models[0]}' (Rule 7)")
-            frames_map[m] = fr
-        return frames_map, w_samples, w_people
-
-    cur_frames, cur_samples, cur_people = _collect_window_panels(declaration)
-    base_frames, base_samples, base_people = _collect_window_panels(baseline_declaration)
+    cur_frames, cur_samples, cur_people = _collect_panels(declaration, records, order)
+    base_frames, base_samples, base_people = _collect_panels(baseline_declaration, records, order)
     if not cur_people.equals(base_people):
         raise ValueError(
             "Cross-window contrast requires identical eligible target participant sets across windows "
@@ -1110,6 +1194,7 @@ def evaluate_window_contrasts(
     pid_list = cur_people["bootstrap_cluster"].tolist()
     py = cur_people["outcome_ibd"].to_numpy(dtype=np.int64)
     pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py, weights_manifest)
+    n_rejected_generation_draws = _generation_rejections(weights, weights_manifest, n_rejected_generation_draws)
 
     cur_label = (
         f"{declaration['eligibility']}_{declaration['calendar_window_days']}d"
@@ -1148,7 +1233,7 @@ def evaluate_window_contrasts(
             "accepted_draws": valid_count,
             "n_rejected_one_class_draws": rejected_count,
             "n_rejected_generation_draws": (
-                int(n_rejected_generation_draws) if n_rejected_generation_draws is not None else pd.NA
+                n_rejected_generation_draws if n_rejected_generation_draws is not None else pd.NA
             ),
         }
 
@@ -1237,9 +1322,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    decl = json.loads(args.declaration.read_text(encoding="utf-8"))
+    decl = json.loads(args.declaration.read_text(encoding="utf-8"), parse_float=Decimal)
     base_decl = (
-        json.loads(args.baseline_declaration.read_text(encoding="utf-8"))
+        json.loads(args.baseline_declaration.read_text(encoding="utf-8"), parse_float=Decimal)
         if args.baseline_declaration is not None
         else None
     )
@@ -1249,7 +1334,7 @@ def main() -> None:
 
     gen_rejected = manifest = None
     if args.weights_manifest is not None:
-        manifest = json.loads(args.weights_manifest.read_text(encoding="utf-8"))
+        manifest = json.loads(args.weights_manifest.read_text(encoding="utf-8"), parse_float=Decimal)
         gen_rejected = _verify_weights_manifest(args.weights, manifest)
 
     design = dict(n_rejected_generation_draws=gen_rejected, weights_manifest=manifest)
@@ -1265,7 +1350,7 @@ def main() -> None:
             summary["baseline_eligibility"] = base_summary["eligibility"]
             summary["baseline_calendar_window_days"] = base_summary["calendar_window_days"]
             summary["baseline_n_specimens"] = base_summary["n_specimens"]
-        print(json.dumps(summary, indent=2))
+        print(metadata_json(summary))
         return
 
     if args.output is None:

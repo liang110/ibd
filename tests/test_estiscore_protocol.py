@@ -201,8 +201,10 @@ def test_exact_rational_all_six_objects_seven_metrics():
 
 
 def test_non_dyadic_r3_exact_rational_aggregation():
-    """Verify exact-rational aggregation for non-dyadic R=3 runs and two-step D vs Eq. (7)."""
-    decl, recs, weights, order, _ = make_fixture()
+    """Check each rounding step for R=3 and the Brier variance identity in Eq. (8)."""
+    from estiscore import exact_group_means, exact_mean_matrix_rows
+
+    decl, recs, weights, order, specimens = make_fixture()
     r1 = recs.loc[(recs["model"] == "M2") & (recs["split"] == 1)].copy()
     r2 = recs.loc[(recs["model"] == "M2") & (recs["split"] == 2)].copy()
     r3 = r1.copy()
@@ -210,11 +212,34 @@ def test_non_dyadic_r3_exact_rational_aggregation():
     r3["probability"] = np.clip(0.3 * r1["probability"].to_numpy() + 0.7 * r2["probability"].to_numpy(), 0.0, 1.0)
     recs3 = pd.concat([r1, r2, r3], ignore_index=True)
     decl["expected_runs"] = [1, 2, 3]
+    decl["metrics"].append("brier_skill_score")
     scores, contrasts = evaluate(decl, recs3, weights, order)
-    # Equation (7) Brier reduction on ensemble path holds exactly with non-negative E_B - D
+    runs = np.stack([r.probability.to_numpy() for r in (r1, r2, r3)])
+    groups = [np.flatnonzero(r1.bootstrap_cluster == p) for p in sorted(r1.bootstrap_cluster.unique())]
+    y = [s[2] for s in specimens]
+    py = [y[g[0]] for g in groups]
+    equal = [Fraction(1, len(g)) for g in groups for _ in g]
+
+    # Round once at the end of each mean, including between the two means in D.
+    exact = [sum(map(Fraction, col)) / 3 for col in runs.T]
+    assert exact[0] == Fraction(25, 48)
+    ensemble = np.array(exact, dtype=np.float64)
+    np.testing.assert_array_equal(exact_mean_matrix_rows(runs), ensemble)
+    references = {}
+    for vec, names in [(r, ("A", "E", "C")) for r in runs] + [(ensemble, ("B", "E_B", "D"))]:
+        means = [float(sum(map(Fraction, vec[g])) / len(g)) for g in groups]
+        np.testing.assert_array_equal(exact_group_means(vec, groups), means)
+        for name, labels, probs, counts in zip(names, (y, y, py), (vec, vec, means),
+                                                ([1] * len(y), equal, [1] * len(py))):
+            references.setdefault(name, []).append(exact_rational_metrics(labels, probs, counts))
+    assert len(scores) == 42
+    for row in scores.itertuples():
+        expected = np.mean([ref[row.metric] for ref in references[row.object]])
+        assert row.point == pytest.approx(expected, rel=0, abs=1e-15)
+
+    variance = np.mean([np.var(ensemble[g]) for g in groups])
     d_eb_brier = contrasts.query("contrast == 'D_minus_E_B' and metric == 'brier'")["point"].iloc[0]
-    assert d_eb_brier <= 1e-15
-    assert np.all(np.isfinite(scores["point"].to_numpy()))
+    assert d_eb_brier == pytest.approx(-variance, rel=0, abs=1e-15)
 
 
 def test_ap_std_05_is_strictly_prevalence_invariant():
@@ -267,13 +292,6 @@ def test_calendar_window_bca_and_multimodel_turnover():
     assert (scores["ci_low"] <= scores["ci_high"] + 1e-12).all()
     assert np.all(np.isfinite(contrasts[["ci_low", "ci_high"]].to_numpy()))
 
-    # Direct check of one-sided BCa denominator guard (d <= 1e-12 -> nominal fallback, preserving lo <= hi)
-    from estiscore import summarize_interval
-    huge_boot = np.concatenate(([1.0], np.linspace(0.0, 0.99, 500000)))
-    extreme_jk = np.array([10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])  # strong positive acceleration
-    _, _, lo_g, hi_g, _ = summarize_interval(huge_boot, "bca_95", jackknife_values=extreme_jk)
-    assert np.isfinite(lo_g) and np.isfinite(hi_g) and lo_g <= hi_g
-
     # Multi-model declaration with leader turnover, top-2 margin CIs, Delta_DID, and C_vs_E/D_vs_E_B
     decl_m = copy.deepcopy(decl)
     decl_m.pop("model")
@@ -294,6 +312,31 @@ def test_calendar_window_bca_and_multimodel_turnover():
     assert np.isfinite(a_row["plugin_top2_margin_ci_low"])
     assert np.isfinite(a_row["plugin_top2_margin_ci_high"])
     assert a_row["plugin_top2_margin_ci_low"] <= a_row["plugin_top2_margin_ci_high"]
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_bca_nonpositive_denominator_falls_back_to_nominal_limits(monkeypatch, sign):
+    from estiscore import norm, summarize_interval
+
+    boot = np.linspace(0.0, 0.99, 50_000)
+    jackknife = np.r_[-sign, np.zeros(99)]
+    delta = jackknife.mean() - jackknife
+    acceleration = (delta**3).sum() / (6 * (delta**2).sum()**1.5)
+    z0 = sign * norm.ppf(1 - 0.5 / len(boot))
+    denominators = 1 - acceleration * (z0 + norm.ppf([0.025, 0.975]))
+    assert denominators.min() < 0 < denominators.max()
+
+    # The invalid tail skips the CDF. The other tail crosses the nominal fallback,
+    # so the interval must revert to the two ordinary percentile endpoints.
+    calls = []
+    cdf = norm.cdf
+    def counted_cdf(z):
+        calls.append(z)
+        return cdf(z)
+    monkeypatch.setattr(norm, "cdf", counted_cdf)
+    _, _, lo, hi, _ = summarize_interval(np.r_[sign, boot], "bca_95", jackknife)
+    assert len(calls) == 1
+    np.testing.assert_array_equal([lo, hi], np.quantile(boot, [0.025, 0.975], method="linear"))
 
 
 def test_permutation_invariant_tie_aware_ranking_and_brier_minimization():
@@ -995,7 +1038,8 @@ def test_multi_visit_baseline_window_identity_hand_verifiable():
     win_decl = copy.deepcopy(base_decl)
     win_decl["calendar_window_days"] = 28
 
-    out = evaluate_window_contrasts(win_decl, base_decl, recs, weights, order).set_index("contrast")
+    with pytest.warns(UserWarning, match="identical participant weights"):
+        out = evaluate_window_contrasts(win_decl, base_decl, recs, weights, order).set_index("contrast")
     assert abs(float(out.loc["C_window_minus_C_baseline", "point"]) - (-0.5)) <= 1e-12
     assert abs(float(out.loc["E_window_minus_E_baseline", "point"]) - (-1.0 / 6.0)) <= 1e-12
     assert abs(float(out.loc["C_window_minus_E_window", "point"]) - (1.0 / 6.0)) <= 1e-12
@@ -1094,3 +1138,374 @@ def test_stratified_roster_and_each_draw(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="participant_labels"):
             main()
         assert not (tmp_path / "scores.csv").exists()
+
+
+def test_unstratified_manifest_and_rejections(tmp_path, monkeypatch):
+    from estiscore import main, sha256_file
+
+    decl, recs, _, _, _ = make_fixture()
+    weights, meta = generate_shared_weights(recs, decl["direction"], draws=5)
+    validate_inputs(decl, recs, weights, weights_manifest=meta)
+    with pytest.raises(ValueError, match="participant_labels"):
+        evaluate(decl, recs.assign(outcome_ibd=1 - recs.outcome_ibd), weights, weights_manifest=meta)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        evaluate(decl, recs, weights, n_rejected_generation_draws=-1)
+
+    dest = tmp_path / "scores.csv"
+    args = ["estiscore", "--output", str(dest)]
+    for key, df in (("weights", weights), ("predictions", recs)):
+        path = tmp_path / f"{key}.csv"
+        df.to_csv(path, index=False)
+        args += [f"--{key}", str(path)]
+    meta["sha256"] = sha256_file(tmp_path / "weights.csv")
+    dec, man = tmp_path / "decl.json", tmp_path / "manifest.json"
+    dec.write_text(json.dumps(decl), encoding="utf8")
+    args += ["--declaration", str(dec), "--weights-manifest", str(man)]
+    missing = meta.copy()
+    del missing["participant_labels_sha256"]
+    invalid = [(missing, "participant_labels")]
+    invalid.extend((dict(meta, n_rejected_one_class_draws=x), "non-negative integer")
+                   for x in [-999, 1.5, True, "1", None])
+    for bad, message in invalid:
+        man.write_text(json.dumps(bad), encoding="utf8")
+        for mode in (["--validate-only"], []):
+            monkeypatch.setattr(sys, "argv", args + mode)
+            with pytest.raises(ValueError, match=message):
+                main()
+            assert not dest.exists()
+
+
+def test_numeric_probability_tokens_and_booleans(tmp_path):
+    decl, recs, weights, order, _ = make_fixture()
+    path = tmp_path / "registry.csv"
+    binary = recs.probability > 0.5
+    recs.assign(probability=binary).rename(columns={"probability": "y_prob"}).to_csv(path, index=False)
+    for frame in (read_table(path), recs.assign(probability=binary)):
+        with pytest.raises(ValueError, match="Rule 3"):
+            validate_inputs(decl, frame, weights, order)
+    for value in [True, np.bool_(False), "inf", "nan", ".1_0", "FALSE"]:
+        mixed = recs.astype({"probability": object})
+        mixed.loc[recs.model == "M2", "probability"] = value
+        with pytest.raises(ValueError, match="Rule 3"):
+            evaluate(decl, mixed, weights, order)
+    recs.assign(probability=np.resize(["0", "1", ".25", "5e-1", "+1.0E+0"], len(recs))).to_csv(path, index=False)
+    validate_inputs(decl, read_table(path), weights, order)
+
+
+def test_weighting_and_scoring_share_order_checks():
+    decl, recs, weights, order, _ = make_fixture()
+    first = dict(decl, eligibility="earliest_retained", assessment_time="at_first_retained_collection")
+    for d in (decl, first):
+        def generate(roster):
+            return generate_shared_weights(recs, d["direction"], draws=5, order=roster, eligibility=d["eligibility"])
+        w, m = generate(order)
+        validate_inputs(d, recs, w, order, weights_manifest=m)
+        for rank in [1, 4]:
+            bad = order.copy()
+            bad.loc[bad.sample_id == "u0_s2", "retained_order"] = rank
+            with pytest.raises(ValueError, match="Rule 5"):
+                generate(bad)
+            with pytest.raises(ValueError, match="Rule 5"):
+                validate_inputs(d, recs, weights, bad)
+
+
+def test_explicit_prediction_target_must_match_selected_panel():
+    decl, recs, weights, order, _ = make_fixture()
+    recs["target"] = decl["target"]
+    other = recs.assign(direction="Src_to_Other", target="Other")
+    panel = pd.concat([recs, other], ignore_index=True)
+    generate_shared_weights(panel, decl["direction"], draws=5)
+    validate_inputs(decl, panel, weights, order)
+    panel.loc[panel.model == decl["model"], "target"] = "Other"
+    with pytest.raises(ValueError, match="Prediction target"):
+        validate_inputs(decl, panel, weights, order)
+    with pytest.raises(ValueError, match="Prediction target"):
+        generate_shared_weights(panel, decl["direction"], draws=5)
+
+
+def test_raw_weight_tokens_and_boolean_columns(tmp_path):
+    decl, recs, weights, order, _ = make_fixture()
+    path = tmp_path / "weights.csv.gz"
+    for invalid in (True, "TRUE", np.bool_(False)):
+        bad = weights.assign(weight=invalid).rename(columns={"weight": "multiplicity"})
+        bad.to_csv(path, index=False)
+        for frame in (bad, read_table(path)):
+            with pytest.raises(ValueError, match="multiplicity.*Rule 7"):
+                evaluate(decl, recs, frame, order)
+    for invalid in (True, np.bool_(True), "1.0000000000000001", "1_0", "", "inf", "-1e-400"):
+        bad = weights.astype({"weight": object})
+        bad.loc[1, "weight"] = invalid
+        bad.to_csv(path, index=False)
+        for frame in (bad, read_table(path)):
+            with pytest.raises(ValueError, match="Rule 7"):
+                validate_inputs(decl, recs, frame, order)
+    weights.assign(weight="1").to_csv(path, index=False)
+    with pytest.warns(UserWarning, match="identical participant weights"):
+        assert validate_inputs(decl, recs, read_table(path), order)["accepted_draws"] == 5
+
+
+def test_replicate_canonicalization_precedes_draw_and_key_checks(tmp_path):
+    decl, recs, weights, order, _ = make_fixture()
+    mixed = weights.astype({"replicate": str, "weight": str})
+    mixed.loc[[0, 1], "replicate"] = "00"
+    mixed.loc[2, "replicate"] = "0.0"
+    mixed.loc[3, "replicate"] = "0e0"
+    mixed.loc[len(mixed)] = ["unrelated", "new", "other", "TRUE"]
+    path = tmp_path / "mixed.csv"
+    mixed.rename(columns={"replicate": "replicate_id"}).to_csv(path, index=False)
+    for panel in (mixed, read_table(path)):
+        summary = validate_inputs(decl, recs, panel, order)
+        assert summary["expected_draws"] == summary["accepted_draws"] == 5
+        with pytest.raises(ValueError, match="expected_draws"):
+            validate_inputs(dict(decl, expected_draws=6), recs, panel, order)
+        duplicate = pd.concat([panel, panel.iloc[:1].assign(replicate="0")])
+        with pytest.raises(ValueError, match="duplicate"):
+            validate_inputs(decl, recs, duplicate, order)
+    for invalid in (True, np.bool_(False), "", "1e-400", "-1", "9223372036854775808", "NaN"):
+        bad = mixed.copy()
+        bad.loc[:5, "replicate"] = invalid
+        with pytest.raises(ValueError, match="replicate index"):
+            validate_inputs(decl, recs, bad, order)
+    # Adjacent int64 identifiers above 2**53 must stay distinct.
+    large = weights.assign(replicate=(weights.replicate + 2**53).astype(str))
+    assert validate_inputs(decl, recs, large, order)["accepted_draws"] == 5
+
+
+def test_generation_and_input_rejections_are_distinct():
+    from estiscore import evaluate_window_contrasts
+
+    decl, recs, weights, order, _ = make_fixture()
+    decl["min_valid_draws"] = 4
+    weights.loc[weights.replicate == 0, "weight"] = [2, 2, 2, 0, 0, 0]
+    summary = validate_inputs(decl, recs, weights, order, n_rejected_generation_draws=3)
+    assert summary["accepted_draws"] == 4
+    assert summary["n_rejected_one_class_draws"] == 1
+    assert summary["n_rejected_generation_draws"] == 3
+    weights, meta = generate_shared_weights(recs, decl["direction"], draws=200, seed=20261212)
+    decl.update(expected_draws=200, min_valid_draws=200)
+    base = dict(decl, eligibility="earliest_retained", assessment_time="at_first_retained_collection")
+    assert validate_inputs(decl, recs, weights, order, weights_manifest=meta)["n_rejected_generation_draws"] == 8
+    for table in (*evaluate(decl, recs, weights, order, weights_manifest=meta),
+                  evaluate_window_contrasts(decl, base, recs, weights, order, weights_manifest=meta)):
+        assert table.n_rejected_generation_draws.eq(8).all()
+        assert (table.accepted_draws + table.n_rejected_one_class_draws).eq(200).all()
+    with pytest.raises(ValueError, match="Generation rejection count"):
+        validate_inputs(decl, recs, weights, order, n_rejected_generation_draws=0, weights_manifest=meta)
+
+
+def test_manifest_binds_normalized_draw_ids_and_counts():
+    decl, recs, _, order, _ = make_fixture()
+    weights, meta = generate_shared_weights(recs, decl["direction"], draws=5, seed=17)
+    shuffled = weights.sample(frac=1, random_state=2)
+    equivalent = shuffled.assign(replicate=shuffled.replicate.astype(str).str.zfill(3))
+    validate_inputs(decl, recs, equivalent, order, weights_manifest=meta)
+    alternative, _ = generate_shared_weights(recs, decl["direction"], draws=5, seed=18)
+    for changed in (alternative, weights.assign(replicate=weights.replicate + 1)):
+        with pytest.raises(ValueError, match="multiplicities_sha256"):
+            evaluate(decl, recs, changed, order, weights_manifest=meta)
+    legacy = meta.copy()
+    del legacy["multiplicities_sha256"]
+    validate_inputs(decl, recs, weights, order, weights_manifest=legacy)
+
+
+def test_headers_cannot_shift_or_duplicate_weight_fields(tmp_path):
+    path = tmp_path / "bad_header.csv"
+    for text in ("replicate,weight\n0,1,1", "replicate,weight, multiplicity \n0,1,1",
+                 "replicate,replicate_id,weight\n0,0,1", "replicate, ,weight\n0,0,1"):
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="Rule 1"):
+            read_table(path)
+
+
+@pytest.mark.parametrize("field,invalid", [
+    ("outcome_ibd", True), ("outcome_ibd", "1.0000000000000001"), ("outcome_ibd", "-1e-400"),
+    ("split", True), ("split", "1.0000000000000001"),
+    ("probability", "1.0000000000000001"), ("probability", "-1e-400"),
+])
+def test_selected_numeric_tokens_checked_before_rounding(tmp_path, field, invalid):
+    decl, recs, weights, order, _ = make_fixture()
+    recs = recs.astype({field: object})
+    recs.loc[(recs.model == "M2") & (recs["split"] == 1) & (recs.sample_id == "u0_s1"), field] = invalid
+    path = tmp_path / "registry.csv"
+    recs.to_csv(path, index=False)
+    for panel in (recs, read_table(path)):
+        with pytest.raises(ValueError, match={"outcome_ibd": "Rule 2", "probability": "Rule 3", "split": "Rule 4"}[field]):
+            validate_inputs(decl, panel, weights, order)
+        if field == "outcome_ibd":
+            with pytest.raises(ValueError, match="Rule 2"):
+                generate_shared_weights(panel, decl["direction"], draws=5)
+
+
+def test_visit_columns_cross_checked_before_window_selection():
+    from estiscore import evaluate_window_contrasts, select_records_for_model
+
+    decl, recs, weights, order, _ = make_fixture()
+    first = dict(decl, eligibility="earliest_retained", assessment_time="at_first_retained_collection")
+    day = dict(decl, eligibility="within_days_k", assessment_time="within_calendar_window_days",
+               order_key="days_since_enrollment", calendar_window_days=0)
+    def generate(d, roster):
+        return generate_shared_weights(
+            recs, d["direction"], draws=5, order=roster, eligibility=d["eligibility"],
+            order_key=d["order_key"], calendar_window_days=d.get("calendar_window_days"),
+        )
+    reversed_order = order.copy()
+    reversed_order.loc[:2, "retained_order"] = [3, 2, 1]
+    with pytest.raises(ValueError, match="decreases"):
+        evaluate_window_contrasts(day, first, recs, weights, reversed_order)
+    invalid = [reversed_order]
+    for col, value in (("days_since_enrollment", -1), ("days_since_enrollment", False),
+                       ("days_since_enrollment", ""), ("retained_order", 1), ("retained_order", "3.0000000000000001")):
+        bad = order.astype({col: object})
+        bad.loc[2, col] = value
+        invalid.append(bad)
+    for d in [decl, dict(decl, order_key="days_since_enrollment"), first, day]:
+        for bad in invalid + [order.drop(columns=d["order_key"])]:
+            with pytest.raises(ValueError, match="Rule 5"):
+                generate(d, bad)
+            with pytest.raises(ValueError, match="Rule 5"):
+                validate_inputs(d, recs, weights, bad)
+        single = order[["target", "sample_id", d["order_key"]]]
+        w, meta = generate(d, single)
+        validate_inputs(d, recs, w, single, weights_manifest=meta)
+
+    # Same-day collections follow supplied ranks, independent of CSV row order.
+    tied = order.copy()
+    tied.loc[1, "days_since_enrollment"] = 0
+    tied = tied.iloc[::-1]
+    for d, n in [(first, 6), (day, 7)]:
+        w, meta = generate(d, tied)
+        assert validate_inputs(d, recs, w, tied, weights_manifest=meta)["n_specimens"] == n
+        kept = select_records_for_model(recs, tied, d, d["model"])
+        assert "u0_s1" in set(kept.sample_id)
+        assert ("u0_s2" in set(kept.sample_id)) == (d == day)
+
+
+def test_out_of_window_grid_and_ownership_are_checked_before_filtering():
+    decl, recs, weights, order, _ = make_fixture()
+    decl.pop("model")
+    decl.update(models=["M1", "M2"], eligibility="within_days_k", assessment_time="within_calendar_window_days",
+                order_key="days_since_enrollment", calendar_window_days=14)
+    only = recs.loc[recs.model.isin(decl["models"])].copy()
+    mask = (only.model == "M2") & (only.sample_id == "u4_s2")
+    incomplete = only.loc[~(mask & (only.split == 1))]
+    generated, meta = generate_shared_weights(incomplete, decl["direction"], draws=5, order=order,
+                                              eligibility="within_days_k", calendar_window_days=14)
+    with pytest.raises(ValueError, match="Rule 4"):
+        validate_inputs(decl, incomplete, generated, order, weights_manifest=meta)
+    with pytest.raises(ValueError, match="omits"):
+        validate_inputs(decl, only.loc[only.sample_id != "u4_s2"], weights, order)
+    # Keep per-person ranks valid by swapping the two controls' late specimens.
+    later = (only.model == "M2") & only.sample_id.isin(["u4_s2", "u5_s2"])
+    only.loc[later, "bootstrap_cluster"] = only.loc[later, "bootstrap_cluster"].map({"u4": "u5", "u5": "u4"})
+    with pytest.raises(ValueError, match="full specimen/participant"):
+        validate_inputs(decl, only, weights, order)
+    with pytest.raises(ValueError, match="ownership"):
+        generate_shared_weights(only, decl["direction"], draws=5, order=order,
+                                eligibility="within_days_k", calendar_window_days=14)
+
+
+def test_identifiers_are_nonempty_unpadded_and_unambiguous():
+    decl, recs, weights, order, _ = make_fixture()
+    for field in ("direction", "target", "model", "endpoint", "positive_class", "order_basis"):
+        with pytest.raises(ValueError, match="Rule 6"):
+            validate_declaration(dict(decl, **{field: " \t"}))
+    multi = {k: v for k, v in decl.items() if k != "model"}
+    for bad in (" ", "M1 ", "M1\n"):
+        with pytest.raises(ValueError, match="Rule 6"):
+            validate_declaration(dict(multi, models=["M1", bad]))
+    for field in ("direction", "model", "sample_id", "bootstrap_cluster"):
+        bad = recs.assign(**{field: " "})
+        with pytest.raises(ValueError, match="Rule 1"):
+            generate_shared_weights(bad, " " if field == "direction" else decl["direction"], draws=5)
+        with pytest.raises(ValueError, match="Rule 1"):
+            validate_inputs(decl, bad, weights, order)
+    for ids in ({"u0": "01", "u1": "01 "}, {"u0": 1, "u1": "1"}):
+        with pytest.raises(ValueError, match="Rule 1"):
+            validate_inputs(decl, recs.replace({"bootstrap_cluster": ids}), weights, order)
+
+
+def test_decimal_calendar_boundary_both_windows(tmp_path, monkeypatch, capsys):
+    from decimal import Decimal
+    from estiscore import main, evaluate_window_contrasts
+    from generate_cluster_weights import main as generate
+
+    decl, recs, _, order, _ = make_fixture()
+    early, late = "0.10000000000000001", "0.10000000000000002"
+    order = order.astype({"days_since_enrollment": str})
+    order.loc[order.sample_id.isin(["u2_s1", "u0_s2"]), "days_since_enrollment"] = early
+    order.loc[order.sample_id == "u0_s3", "days_since_enrollment"] = late
+    order.loc[order.sample_id == "u4_s2", "days_since_enrollment"] = "0.10000000000000003"
+    decl.update(eligibility="within_days_k", assessment_time="within_calendar_window_days",
+                order_key="days_since_enrollment", calendar_window_days="LIMIT")
+    monkeypatch.chdir(tmp_path)
+    recs.to_csv("pred.csv", index=False)
+    order.to_csv("order.csv", index=False)
+    for name, limit in [("early.json", early), ("late.json", late)]:
+        Path(name).write_text(json.dumps(decl).replace('"LIMIT"', limit), encoding="utf8")
+    inputs = ["--predictions", "pred.csv", "--order", "order.csv"]
+    monkeypatch.setattr(sys, "argv", ["generate-cluster-weights", *inputs, "--draws", "5",
+                        "--direction", decl["direction"], "--output", "weights.csv", "--manifest", "meta.json",
+                        "--eligibility", "within_days_k", "--calendar-window-days", early])
+    generate()
+    meta = json.loads(capsys.readouterr().out, parse_float=Decimal)
+    assert meta["calendar_window_days"] == Decimal(early) and meta["n_participants"] == 6
+    monkeypatch.setattr(sys, "argv", ["estiscore", *inputs, "--weights", "weights.csv", "--weights-manifest",
+                        "meta.json", "--declaration", "late.json", "--baseline-declaration", "early.json",
+                        "--validate-only"])
+    main()
+    result = json.loads(capsys.readouterr().out, parse_float=Decimal)
+    assert (result["baseline_n_specimens"], result["n_specimens"]) == (7, 8)
+    assert (result["baseline_calendar_window_days"], result["calendar_window_days"]) == (Decimal(early), Decimal(late))
+    cur, base = [dict(decl, calendar_window_days=Decimal(v)) for v in (late, early)]
+    win = evaluate_window_contrasts(cur, base, recs, read_table(Path("weights.csv")), order, weights_manifest=meta)
+    assert win.n_specimens_baseline.eq(7).all() and win.n_specimens_window.eq(8).all()
+    for invalid in (True, Decimal("NaN"), Decimal("-1e-400")):
+        with pytest.raises(ValueError, match="Rule 5"):
+            validate_declaration(dict(decl, calendar_window_days=invalid))
+
+
+def test_group_example_two_paths(tmp_path, monkeypatch):
+    from group_contrasts import demo, group_contrasts, main
+
+    out = tmp_path / "groups.csv"
+    monkeypatch.setattr(sys, "argv", ["group_contrasts", "--demo", "--output", str(out)])
+    main()
+    results = pd.read_csv(out, keep_default_na=False)
+    assert len(results) == 93 and (results.valid == 200).all()
+    pair = results[results.minus_model == "Model_2"].set_index(["path", "term"])
+    for path, expected in (("C", [1, -2, 3, -1]), ("D", [7, 0, 7, 7]), ("C_minus_D", [-6, -2, -4, -8])):
+        names = ["mean_total", "median_total", "mean_minus_median", "absolute_reduction"]
+        np.testing.assert_allclose(pair.loc[path].loc[names, "point_pp"], np.array(expected) * 100 / 18)
+    np.testing.assert_allclose(pair.loc[("C_minus_D", "mean_minus_median"), ["lo_pp", "hi_pp"]].to_numpy(float),
+                               [-62.60416666666667, 0.0])
+    decl, data, order, weights, meta = demo()
+    other = group_contrasts(decl, data.iloc[::-1], order.iloc[::-1], weights.iloc[::-1], meta)
+    pd.testing.assert_frame_equal(results, other.fillna(""))
+
+
+def test_group_example_roster_and_order():
+    from group_contrasts import demo, group_contrasts
+
+    decl, data, order, weights, meta = demo()
+    short = dict(decl, eligibility="first_two_retained", assessment_time="after_up_to_two_retained_collections")
+    out = group_contrasts(short, data, order, weights, meta)
+    assert (out[out.term == "mean_minus_median"].point_pp == 0).all()
+    with pytest.raises(ValueError, match="Rule 4"):
+        group_contrasts(short, data.iloc[:-1], order, weights, meta)
+    with pytest.raises(ValueError, match="retained_order"):
+        group_contrasts(decl, data, order.drop(columns="retained_order"), weights, meta)
+    with pytest.raises(ValueError, match="Rule 7"):
+        group_contrasts(decl, data, order, weights.iloc[:-1], meta)
+    with pytest.raises(ValueError, match="percentile_95"):
+        group_contrasts(dict(decl, interval="bca_95"), data, order, weights, meta)
+
+
+def test_ranking_metric_priority():
+    from group_contrasts import demo
+
+    decl, data, order, weights, meta = demo()
+    for metrics, want in [(["average_precision"], "average_precision"),
+                          (["average_precision", "roc_auc"], "roc_auc")]:
+        scores, _, ranks = evaluate_full(dict(decl, metrics=metrics), data, weights, order, weights_manifest=meta)
+        assert set(scores.metric) == set(metrics)
+        assert set(ranks.metric) == {want} and len(ranks) == 15
