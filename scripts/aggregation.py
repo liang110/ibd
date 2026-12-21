@@ -197,10 +197,13 @@ def source_table(results):
 
 def sensitivity_tables(panels, n, y, a, b, sources):
     agg, scales, visits = [], [], []
+    medians = {}
     for src in SOURCES:
         gx, vy = {}, {}
         for model in (L2, MLP):
             gx[model], vy[model] = one_panel(panels[src, model], n, y, a, b)
+            # Keep the observed score and the shared draws, excluding per-run diagnostics.
+            medians[src, model] = gx[model][0, 1]["control_median"][:len(a)]
         for rule, key in [
             ("mean_total", "control"),
             ("window", "control_window"),
@@ -224,4 +227,4 @@ def sensitivity_tables(panels, n, y, a, b, sources):
             for k, terms in vy[model].items():
                 for term, values in terms.items():
                     visits.append(dict(**meta, visits=str(k), term=term, **summarize(values)))
-    return [pd.DataFrame(agg), pd.DataFrame(scales), pd.DataFrame(visits), source_table(sources)]
+    return pd.DataFrame(agg), pd.DataFrame(scales), pd.DataFrame(visits), source_table(sources), medians

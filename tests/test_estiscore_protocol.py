@@ -539,6 +539,24 @@ def test_hardened_fail_closed_cross_table_and_resample_size_checks():
         evaluate(decl, recs, w_bad_sum, order)
 
 
+def test_example_rejections_stop_at_last_accepted_draw():
+    preds = read_table(ROOT / "examples" / "predictions.csv")
+    weights, manifest = generate_shared_weights(preds, BASE_DECL["direction"], draws=200, seed=20261212)
+    labels = preds.groupby("bootstrap_cluster", sort=True)["outcome_ibd"].first().to_numpy()
+    rng = np.random.default_rng(20261212)
+    accepted = []
+    consumed = 0
+    while len(accepted) < 200:
+        row = rng.multinomial(6, np.full(6, 1 / 6))
+        consumed += 1
+        if 0 < row @ labels < 6:
+            accepted.append(row)
+    assert consumed == 208
+    assert manifest["n_rejected_one_class_draws"] == 8
+    assert consumed == manifest["accepted_valid_draws"] + manifest["n_rejected_one_class_draws"]
+    np.testing.assert_array_equal(weights["weight"].to_numpy().reshape(200, 6), accepted)
+
+
 def test_weights_generator_manifest_verification_and_cli(tmp_path: Path):
     decl, recs, _, order, _ = make_fixture()
     preds_p = tmp_path / "preds.csv"
@@ -874,6 +892,51 @@ def test_cross_window_rejects_mismatched_run_semantics_or_runs():
         evaluate_window_contrasts(decl_all, decl_bad_runs, recs, weights, order)
 
 
+@pytest.mark.parametrize(
+    "change, error",
+    [
+        ({"endpoint": "control status"}, "endpoint"),
+        ({"positive_class": "Control"}, "positive_class"),
+        ({"upstream_run_semantics": "source_bootstrap_fit"}, "upstream_run_semantics"),
+        ({"rules": [BASE_DECL["rules"][0]]}, "decomposition requires"),
+    ],
+)
+def test_incompatible_windows_fail_before_cli_output(tmp_path, monkeypatch, change, error):
+    from estiscore import main
+
+    decl, recs, weights, order, _ = make_fixture()
+    base = dict(decl, eligibility="earliest_retained", assessment_time="at_first_retained_collection", **change)
+    args = ["estiscore"]
+    for name, obj in [("declaration", decl), ("baseline-declaration", base)]:
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(obj), encoding="utf-8")
+        args.extend([f"--{name}", str(path)])
+    for name, frame in [("predictions", recs), ("weights", weights), ("order", order)]:
+        path = tmp_path / f"{name}.csv"
+        frame.to_csv(path, index=False)
+        args.extend([f"--{name}", str(path)])
+    dest = tmp_path / "out"
+    args.extend(["--output", str(dest / "scores.csv")])
+    for mode in (["--validate-only"], []):
+        monkeypatch.setattr(sys, "argv", args + mode)
+        with pytest.raises(ValueError, match=error):
+            main()
+        assert not dest.exists()
+
+
+def test_cross_window_requires_one_complete_shared_path():
+    from estiscore import evaluate_window_contrasts
+
+    decl, recs, weights, order, _ = make_fixture()
+    base = dict(decl, eligibility="earliest_retained", assessment_time="at_first_retained_collection")
+    base["rules"] = [r for r in decl["rules"] if r["object"] in {"D", "E_B"}]
+    result = evaluate_window_contrasts(decl, base, recs, weights, order)
+    assert set(result["path"]) == {"ensemble"}
+    decl["rules"] = [r for r in decl["rules"] if r["object"] in {"C", "E"}]
+    with pytest.raises(ValueError, match="decomposition requires"):
+        evaluate_window_contrasts(decl, base, recs, weights, order)
+
+
 def test_multi_visit_baseline_window_identity_hand_verifiable():
     """Hand-verifiable multi-visit baseline window check (G(w) = C(w) - E(w)):
     1 case with scores (0.9, 0.3, 0.3) at days (0, 7, 21) vs 1 control with score 0.5 at day 0.
@@ -938,3 +1001,96 @@ def test_multi_visit_baseline_window_identity_hand_verifiable():
     assert abs(float(out.loc["C_window_minus_E_window", "point"]) - (1.0 / 6.0)) <= 1e-12
     assert abs(float(out.loc["C_baseline_minus_E_baseline", "point"]) - 0.5) <= 1e-12
     assert abs(float(out.loc["net_averaging_C_minus_E", "point"]) - (-1.0 / 3.0)) <= 1e-12
+
+
+def test_equal_visit_bca_against_grouped_ap_and_relabelling():
+    from estiscore import _midp_counts, summarize_interval
+
+    decl, recs, _, _, _ = make_fixture()
+    decl.update(interval="bca_95", expected_draws=2000, min_valid_draws=2000,
+                metrics=["average_precision", "ap_std_05"])
+    rows = []
+    for pid, group in recs.query("model == 'M2'").groupby("bootstrap_cluster"):
+        rows.append(group)
+        last = group.loc[group.sample_id == group.sample_id.max()]
+        rows.extend(last.assign(sample_id=f"{pid}_s{i}") for i in range(group.sample_id.nunique() + 1, 8))
+    recs = pd.concat(rows, ignore_index=True)
+    weights, _ = generate_shared_weights(recs, decl["direction"], draws=2000, seed=17)
+    specimens = recs.groupby("sample_id").agg({"probability": "mean", "outcome_ibd": "first"})
+    draws = np.vstack([np.ones(6), weights.weight.to_numpy().reshape(-1, 6), 1 - np.eye(6)])
+    raw = score_vectorized_draws(specimens.outcome_ibd, specimens.probability, draws.repeat(7, axis=1) / 7)
+    ap = raw["average_precision"]
+    assert ap[0] == pytest.approx(179 / 189)
+    assert _midp_counts(ap[1:-6], ap[0]) == (614, 120)
+    assert summarize_interval(ap[:-6], "bca_95", ap[-6:])[2] == pytest.approx(0.49706514903750626, abs=1e-14)
+    assert _midp_counts(np.array([-1e-13, -1e-16, 0, 1e-16, 1e-13]), 0.) == (1, 3)
+
+    scores, contrasts = evaluate(decl, recs, weights)
+    cols = ["point", "ci_low", "ci_high"]
+    by_rule = scores.set_index(["object", "metric"])[cols]
+    assert by_rule.loc[("B", "average_precision"), "ci_low"] == pytest.approx(0.49706514903750626, abs=1e-14)
+    for left, right in [("A", "E"), ("B", "E_B")]:
+        np.testing.assert_array_equal(by_rule.loc[left], by_rule.loc[right])
+    ids = sorted(recs.bootstrap_cluster.unique())
+    rename = dict(zip(ids, ids[::-1]))
+    def permute(frame):
+        return frame.assign(bootstrap_cluster=frame.bootstrap_cluster.map(rename)).sample(frac=1, random_state=2)
+    for ref, actual in zip((scores, contrasts), evaluate(decl, permute(recs), permute(weights))):
+        np.testing.assert_allclose(ref[cols], actual[cols], rtol=0, atol=1e-14)
+
+
+def test_duplicate_columns_and_mixed_probability_precision(tmp_path):
+    decl, recs, weights, order, _ = make_fixture()
+    decl.update(model="M1", eligibility="earliest_retained", assessment_time="at_first_retained_collection")
+    path = tmp_path / "input.csv.gz"
+    for col in ["probability", "outcome_ibd", "y_prob"]:
+        other = (1 - recs.probability).rename(col)
+        for fields in [[other, recs], [recs, other]]:
+            pd.concat(fields, axis=1).to_csv(path, index=False)
+            with pytest.raises(ValueError, match="Rule 1"):
+                read_table(path)
+    recs.loc[recs.sample_id == "u2_s1", "probability"] = np.nextafter(.3125, 1.)
+    mixed = pd.concat([recs, recs.iloc[:1].assign(model="ignored", probability="")])
+    for frame in (recs, mixed):
+        frame.to_csv(path, index=False)
+        scores, _ = evaluate(decl, read_table(path), weights, order)
+        assert scores.query("object == 'A' and metric == 'roc_auc'").point.item() == pytest.approx(2/3)
+
+
+def test_stratified_roster_and_each_draw(tmp_path, monkeypatch):
+    from estiscore import evaluate_window_contrasts, main, sha256_file
+
+    decl, recs, _, order, _ = make_fixture()
+    decl.update(interval="bca_95", expected_draws=32, min_valid_draws=32,
+                eligibility="within_days_k", assessment_time="within_calendar_window_days",
+                calendar_window_days=28, order_key="days_since_enrollment")
+    weights, meta = generate_shared_weights(recs, decl["direction"], draws=32, seed=17, stratified=True)
+    with pytest.warns(UserWarning, match="class-stratified"):
+        win = evaluate_window_contrasts(decl, dict(decl, calendar_window_days=14), recs, weights, order)
+    with pytest.warns(UserWarning, match="class-stratified"):
+        scores, contrasts = evaluate(decl, recs, weights, order)
+    for table in [win, scores, contrasts]:
+        assert table.calendar_window_days.eq(28).all() and table.n_positive_participants.eq(3).all()
+    bad = weights.copy()
+    bad.loc[bad.replicate == 0, "weight"] = [1, 1, 0, 1, 1, 2]
+    with pytest.raises(ValueError, match="both class counts"):
+        validate_inputs(decl, recs, bad, order, weights_manifest=meta)
+    mask = recs.bootstrap_cluster.isin(["u0", "u4"])
+    recs.loc[mask, "outcome_ibd"] = 1 - recs.loc[mask, "outcome_ibd"]
+    with pytest.raises(ValueError, match="participant_labels"):
+        evaluate(decl, recs, weights, order)
+    args = ["estiscore", "--output", str(tmp_path / "scores.csv")]
+    for name, frame in [("weights", weights), ("order", order), ("predictions", recs)]:
+        path = tmp_path / f"{name}.csv"
+        frame.to_csv(path, index=False)
+        args.extend([f"--{name}", str(path)])
+    meta["sha256"] = sha256_file(tmp_path / "weights.csv")
+    for name, obj in [("declaration", decl), ("weights-manifest", meta)]:
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(obj), encoding="utf8")
+        args.extend([f"--{name}", str(path)])
+    for mode in (["--validate-only"], []):
+        monkeypatch.setattr(sys, "argv", args + mode)
+        with pytest.raises(ValueError, match="participant_labels"):
+            main()
+        assert not (tmp_path / "scores.csv").exists()

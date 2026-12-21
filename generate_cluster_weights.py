@@ -2,31 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-ID_FIELDS = {"direction", "target", "model", "sample_id", "bootstrap_cluster", "participant_id"}
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _read_csv_preserve_ids(path: Path) -> pd.DataFrame:
-    cols = pd.read_csv(path, nrows=0).columns
-    return pd.read_csv(
-        path,
-        keep_default_na=False,
-        dtype={c: "str" for c in cols if c in ID_FIELDS},
-    )
+from estiscore import _canonical_columns, participant_labels_sha256, read_table, sha256_file
 
 
 def _filter_by_eligibility(
@@ -43,9 +25,7 @@ def _filter_by_eligibility(
     if "sample_id" not in sub.columns:
         raise ValueError(f"Eligibility '{eligibility}' requires 'sample_id' in predictions table (Rule 1)")
 
-    ord_df = order.copy()
-    if "participant_id" in ord_df.columns and "bootstrap_cluster" not in ord_df.columns:
-        ord_df = ord_df.rename(columns={"participant_id": "bootstrap_cluster"})
+    ord_df = order.set_axis(_canonical_columns(order.columns), axis=1)
 
     okey = "days_since_enrollment" if eligibility == "within_days_k" else "retained_order"
     for req in ("target", "sample_id", okey):
@@ -111,14 +91,7 @@ def generate_shared_weights(
     stratified: bool = False,
 ) -> tuple[pd.DataFrame, dict]:
     """Generate `draws` valid two-class participant multiplicity draws for `direction`."""
-    df = predictions.copy()
-    outcome_cols = [c for c in ("outcome_ibd", "y_true", "outcome") if c in df.columns]
-    if len(outcome_cols) > 1:
-        raise ValueError("Multiple binary outcome column aliases appear in predictions table (Rule 1)")
-    aliases = {"participant_id": "bootstrap_cluster", "y_true": "outcome_ibd", "outcome": "outcome_ibd"}
-    for old, new in aliases.items():
-        if old in df.columns and new not in df.columns:
-            df = df.rename(columns={old: new})
+    df = predictions.set_axis(_canonical_columns(predictions.columns), axis=1)
 
     required = ["direction", "bootstrap_cluster", "outcome_ibd"]
     missing = [c for c in required if c not in df.columns]
@@ -186,12 +159,14 @@ def generate_shared_weights(
         while len(accepted) < draws and attempts < max_attempts:
             batch = min(max(draws - len(accepted), 128), max_attempts - attempts)
             mults = rng.multinomial(u, probs, size=batch)
-            attempts += batch
             has_pos = mults[:, py == 1].sum(axis=1) > 0
             has_neg = mults[:, py == 0].sum(axis=1) > 0
-            ok = has_pos & has_neg
-            rejected += int((~ok).sum())
-            for row in mults[ok]:
+            # Stop counting at the last accepted draw, even inside a batch.
+            for row, valid in zip(mults, has_pos & has_neg):
+                attempts += 1
+                if not valid:
+                    rejected += 1
+                    continue
                 accepted.append(row)
                 if len(accepted) == draws:
                     break
@@ -223,12 +198,15 @@ def generate_shared_weights(
         "n_participants": u,
         "n_positive_participants": n_pos,
         "n_negative_participants": n_neg,
+        "participant_labels_sha256": participant_labels_sha256(pids, py),
         "seed": int(seed),
         "requested_draws": int(draws),
         "accepted_valid_draws": int(draws),
         "n_rejected_one_class_draws": int(rejected),
         "one_class_policy": "reject_draw",
     }
+    if stratified:
+        out_df.attrs["weights_manifest"] = manifest.copy()
     return out_df, manifest
 
 
@@ -253,8 +231,8 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, default=None, help="Optional JSON manifest path.")
     args = parser.parse_args()
 
-    df = _read_csv_preserve_ids(args.predictions)
-    order_df = _read_csv_preserve_ids(args.order) if args.order is not None else None
+    df = read_table(args.predictions)
+    order_df = read_table(args.order) if args.order is not None else None
     weights_df, manifest = generate_shared_weights(
         df,
         args.direction,

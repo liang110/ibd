@@ -1,13 +1,14 @@
 """Reproduce HMP2 visit-window and aggregation results from the three S10a inputs."""
 
 import argparse
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from estiscore import exact_mean_float, exact_mean_matrix_rows, sha256_file, summarize_interval
-from aggregation import L2, MLP, PAIR, SOURCES, TOL, compare, evaluate, require, sensitivity_tables
+from aggregation import L2, MLP, PAIR, SOURCES, TOL, compare, evaluate, median_score, require, sensitivity_tables
 
 FILES = {
     "master_prediction_registry.csv.gz": "44165c82ea889d743182942edf563b47450668dd3fcd6763c79cf24c45ca835f",
@@ -30,12 +31,20 @@ TABLES = [
     "S12y_control_visits",
     "S12z_source_comparisons",
     "S19f_probability_diagnostics",
+    "S19g_aggregation_pairs",
 ]
 
 
-def inputs(archive):
+def verify_files(archive):
     for name, digest in FILES.items():
+        if not (archive / name).is_file():
+            missing = ", ".join(f for f in FILES if not (archive / f).is_file())
+            raise FileNotFoundError(f"Missing S10a inputs in {archive}: {missing}")
         require(sha256_file(archive / name) == digest, "Check file digest in S10a for " + name)
+
+
+def inputs(archive):
+    verify_files(archive)
     reg = pd.read_csv(archive / "master_prediction_registry.csv.gz", float_precision="round_trip")
     order = pd.read_csv(archive / "master_specimen_order.csv")
     order = order.loc[order.target == "HMP2_full"].copy()
@@ -182,9 +191,8 @@ def evaluate_pairs(metrics, pos, neg, bca=True):
     return out
 
 
-def score_diagnostics(case, visits, control_means):
+def score_diagnostics(case, visits, control_means, median):
     """Descriptive score summaries on the control side, with cases at first score."""
-    median = np.array([np.median(v) for v in visits])
     upper = np.array([np.quantile(v, 0.90) for v in visits])
     # Ties count toward neither strict majority.
     below = np.stack([(case[:, None] > v).mean(1) for v in visits], axis=1)
@@ -370,14 +378,16 @@ def probability_diagnostics(meta, stats, k):
 
 
 def paths(meta, x, n, y, out):
-    all_runs, two_runs, stats = [], [], []
+    all_runs, two_runs, stats, medians = [], [], [], []
     use_two = np.concatenate([np.arange(count) < 2 for count in n])
     for i, v in enumerate([*x, exact_mean_matrix_rows(x)]):
         path = f"run_{i + 1:02}" if i < len(x) else "D"
         k, cf, visits, tm, prob = kernels(v, n, y)
         out["S12u"].append(dict(**meta, path=path, **run_summary(controls(k))))
-        out["S12v"].append(dict(**meta, path=path, **score_diagnostics(cf, visits, tm)))
-        stats.append((prob, compare(cf, np.array([np.median(z) for z in visits])).mean()))
+        median = np.array([median_score(z) for z in visits])
+        out["S12v"].append(dict(**meta, path=path, **score_diagnostics(cf, visits, tm, median)))
+        medians.append(compare(cf, median))
+        stats.append((prob, medians[-1].mean()))
         all_runs.append(k)
         two_runs.append(kernels(v[use_two], np.minimum(n, 2), y)[0])
 
@@ -387,7 +397,27 @@ def paths(meta, x, n, y, out):
     full = combine(all_runs)
     out["S12u"].append(dict(**meta, path="C", **run_summary(controls(full[0]))))
     out["S19f"].append(probability_diagnostics(meta, stats[:-1], full[0]))
-    return full, combine(two_runs), all_runs[:-1]
+    return full, combine(two_runs), all_runs[:-1], np.mean(medians[:-1], axis=0)
+
+
+def aggregation_pairs(changes):
+    """Compare absolute within-source gaps in each shared participant draw."""
+    rows = []
+    for source in SOURCES:
+        for left, right in combinations(MODELS, 2):
+            mean, median = np.abs(changes[source, left] - changes[source, right])
+            reduction = mean - median
+            lo, hi = np.quantile(reduction[1:], (0.025, 0.975), method="linear")
+            rows.append(dict(source=source, model_a=left, model_b=right,
+                             mean_gap_pp=100 * mean[0], median_gap_pp=100 * median[0],
+                             reduction_pp=100 * reduction[0], draw_q025_pp=100 * lo,
+                             draw_q975_pp=100 * hi, narrower_draws=int((reduction[1:] > TOL).sum())))
+    pairs = pd.DataFrame(rows)
+    for i, rule in enumerate(("mean", "median")):
+        gap = pairs[rule + "_gap_pp"].to_numpy()
+        ranks = 1 + (gap[:, None] - gap > 100 * TOL).sum(axis=0)
+        pairs.insert(6 + i, rule + "_rank", ranks)
+    return pairs.sort_values("mean_rank", kind="stable").reset_index(drop=True)
 
 
 def run(archive):
@@ -405,15 +435,20 @@ def run(archive):
         ),
     }
     out = {name.split("_")[0]: [] for name in TABLES}
-    paired, sources = {}, {}
+    paired, sources, changes = {}, {}, {}
+    den = pos.sum(1) * neg.sum(1)
     for label, direction in SOURCES.items():
         pair = {}
         for model in MODELS:
             x = panels[label, model]
             meta = dict(source=label, model=model)
-            full, two, runs = paths(meta, x, n, y, out)
+            full, two, runs, median = paths(meta, x, n, y, out)
             conditional(meta, full, two, a, b, repeat, out)
             metrics = as_metrics(full[0])
+            changes[label, model] = np.stack([
+                ((pos @ k) * neg).sum(1) / den
+                for k in (metrics["control"], median - metrics["first"])
+            ])
             for key, rows in [
                 ("S12m", evaluate_pairs(metrics, a, b)),
                 ("S12n", window_comparisons(x, n, y, days, full[0], two[0], a, b, extra)),
@@ -434,17 +469,24 @@ def run(archive):
                     "control_specimens",
                     "case_specimens",
                 ):
-                    paired[name + "_" + term] = ((pos @ metrics[term]) * neg).sum(1) / (
-                        pos.sum(1) * neg.sum(1)
-                    )
+                    paired[name + "_" + term] = ((pos @ metrics[term]) * neg).sum(1) / den
         full, two = (u - v for u, v in zip(pair[L2], pair[MLP]))
         conditional(dict(source=label, model=PAIR), full, two, a, b, repeat, out)
 
-    # Joint ordering preserves all contrasts within each draw without exposing replicate IDs.
+    out["S12w"], out["S12x"], out["S12y"], out["S12z"], medians = sensitivity_tables(
+        panels, n, y, pos, neg, sources
+    )
+    out["S19g"] = aggregation_pairs(changes)
+    # Sort all 23 AUROCs together by the first 21 columns.
+    sort_keys = list(paired)
+    for model in (L2, MLP):
+        key = ("Nielsen-full", model)
+        np.testing.assert_allclose(medians[key] - paired[PANELS[key] + "_first"],
+                                   changes[key][1], atol=2e-14, rtol=0)
+        paired[PANELS[key] + "_control_median"] = medians[key]
     scores = pd.DataFrame(paired)
-    out["S10d"] = pd.concat([scores.iloc[:1], scores.iloc[1:].sort_values(list(scores))], ignore_index=True)
+    out["S10d"] = pd.concat([scores.iloc[:1], scores.iloc[1:].sort_values(sort_keys)], ignore_index=True)
     out["S10d"].insert(0, "joint_row", np.arange(len(scores)))
-    out["S12w"], out["S12x"], out["S12y"], out["S12z"] = sensitivity_tables(panels, n, y, pos, neg, sources)
     stats = {(row["source"], row["model"]): row for row in out["S19f"]}
     out["S19f"] = [
         stats[label, model]

@@ -1,9 +1,9 @@
-# EstiScore
+# EstiScore 1.1.0
 
 Evaluate repeated predictions of a binary outcome that is constant within each participant.
 Choose eligible visits, then compare specimen weighting (A), equal participant weights
 across specimens (E) and personal means (C). The corresponding ensemble rules are B, E_B and D.
-The same participant draws enter every comparison.
+Each paired comparison uses shared participant draws.
 
 ## Install and run the example
 
@@ -16,47 +16,53 @@ estiscore --declaration examples/declaration.json --predictions examples/predict
 ```
 
 The synthetic example has six people, two models and two runs. Expect 72 score rows,
-108 contrasts and 45 ranking rows. The example uses 200 draws. The main study uses 2,000.
+108 contrasts and 45 ranking rows. The example accepts 200 draws and rejects eight one-class candidates. The main study uses 2,000.
 
-Use one row per specimen, model and run. The order file gives the specimen roster and
-visit order. Keep participant labels consistent and specify how the model runs were generated
-in the [declaration](examples/declaration.json). For two windows, supply a second declaration
-with `--baseline-declaration` and a destination with `--window-contrasts-output`.
-Use `estiscore --help` for the input and output options.
+Use unique headers and one row per specimen, model and run. Supply the weight
+manifest to verify the file, direction, roster, labels and draw counts. With
+`--stratified`, the evaluator checks both class sizes in each draw. External
+weights without a manifest receive structural checks only.
 
-## Check Figure 4 with the published tables
+For two windows, pass a second declaration
+with `--baseline-declaration` and set `--window-contrasts-output`. Both windows need
+the same endpoint, positive class, participants, ordered model list and runs. Include a common
+metric and C with E or D with E_B in both. Use `--validate-only` to check before scoring.
 
-Set the workbook path in the commands below to the location of the supplementary Excel file.
+## Check Figures 4b,e and S7b,g
+
+Use the workbook supplied with the article. Run from the project root, replacing
+`TABLES.xlsx` with the workbook path. No participant records are needed.
 
 ```sh
-python scripts/reproduce_figure4.py EstiScore_Supplementary_Tables_S1_S21.xlsx
+python scripts/reproduce_figure4.py TABLES.xlsx
 ```
 
-S10d contains the observed scores in row 0 and 2,000 jointly ordered participant draws.
-Form differences within a row before taking percentiles. The script checks the 57 estimates
-and 114 limits in S10e against S12m and S12s. For Nielsen-ESP L2, the window and averaging
-steps in Figure 4b sum to the control contrast in Figure 4e. The Nielsen-full comparison
-subtracts MLP from L2 in each draw. Scores are 100 × AUROC and changes are percentage points.
+S10d contains 23 AUROCs per row. Row 0 is the observation. Rows 1–2,000 are jointly
+ordered draws. Compute contrasts within each row, then take percentiles. The script
+checks the formulas, units, 69 estimates and 138 limits in S10e against S12m, S12s and
+S12w. For Nielsen-full, the L2 minus MLP control contrast is 12.41 percentage points
+with means and 2.32 with medians. The paired reduction in the signed contrast is 10.10
+(6.54 to 14.21). The script also checks absolute gaps and ranks for 45 pairs
+in S19g from S19f. Medians narrow 21 gaps and widen 24. The draw columns in
+S19g use absolute gaps and require the specimen workflow below.
 
 ## Recompute from specimen predictions
 
-Obtain the three study inputs from the corresponding authors under the source studies’
-access terms. Place the following files in `inputs/` and preserve their bytes.
-
-- `master_prediction_registry.csv.gz`
-- `master_shared_weights_2000.csv.gz`
-- `master_specimen_order.csv`
+Email the corresponding authors with the tables of interest and intended use. Under the studies’
+access terms, request the first three files in S10a. Place `master_prediction_registry.csv.gz`, `master_specimen_order.csv`
+and `master_shared_weights_2000.csv.gz` in `inputs/`. Keep file bytes intact for the
+SHA-256 checks in S10a. The master weight file stores positive multiplicities only.
 
 ```sh
 python scripts/analysis.py --archive inputs --output results/analysis
-python scripts/reproduce_figure4.py EstiScore_Supplementary_Tables_S1_S21.xlsx --results results/analysis
+python scripts/reproduce_figure4.py TABLES.xlsx --results results/analysis
+python scripts/benchmarks.py --archive inputs --output results/benchmarks --workbook TABLES.xlsx
 ```
 
-The analysis checks the SHA-256 digests in S10a and scores the 18 HMP2 panels.
-It writes S10d, S12m–o, S12s–z and S19f. These include the mean and median comparisons,
-probability transformations, visit limits and training-source contrasts.
-The second command checks all 13 outputs against the workbook (absolute tolerance 1e-10).
-Keep the study inputs and generated files outside version control.
+The first two commands generate and check S10d, S12m–o, S12s–z and S19f–g
+(absolute tolerance 1e-10). The third recomputes and checks S15c and S12l.
+The study scripts below cover upstream analyses. Linked clinical records require
+separate access. Keep generated files and study inputs outside version control.
 
 ## Tests and study code
 
@@ -65,8 +71,9 @@ python -m pip install ".[dev]"
 python -m pytest -q
 ```
 
-The study calculations were checked with Python 3.12, NumPy 2.3.5, pandas 3.0.1,
-SciPy 1.18.1, jsonschema 4.26.0 and openpyxl 3.1.5.
+Validation used Python 3.11.3, NumPy 1.26.4, pandas 2.2.0, SciPy 1.16.3,
+jsonschema 4.25.1, openpyxl 3.1.5 and pytest 8.3.5.
 The [study code](https://github.com/liang110/ibd/tree/cfb2d9440227671d361a005d4f43997f03f79674)
-includes the training, simulation, plotting and R SIAMCAT export scripts.
+provides upstream training, simulation designs and the R SIAMCAT export.
+Use this distribution for scoring and the mid-p rule in Supplementary Methods S3.
 The evaluator is distributed under the [MIT licence](LICENSE).

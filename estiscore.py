@@ -42,6 +42,7 @@ ALL_METRICS = (
 )
 CORE_RANKING_METRICS = ("roc_auc", "ap_std_05", "brier")
 MINIMIZE_METRICS = {"brier"}
+WINDOW_PATHS = (("C", "E", "run_averaged"), ("D", "E_B", "ensemble"))
 CANONICAL_PAIRS = [
     ("E", "A"),
     ("C", "E"),
@@ -54,6 +55,7 @@ CANONICAL_PAIRS = [
     ("D", "A"),
 ]
 NEAR_ZERO_TOL = 1e-12
+BCA_ROUNDOFF = 32 * np.finfo(np.float64).eps
 
 
 def sha256_file(path: Path) -> str:
@@ -202,18 +204,7 @@ def validate_declaration(declaration: dict) -> None:
         raise ValueError("Duplicate rule object declared in rules (Rule 6)")
 
 
-def read_table(path: Path) -> pd.DataFrame:
-    cols = pd.read_csv(path, nrows=0).columns
-    id_fields = {"direction", "target", "model", "sample_id", "bootstrap_cluster", "participant_id"}
-    df = pd.read_csv(
-        path,
-        float_precision="round_trip",
-        keep_default_na=False,
-        dtype={c: "str" for c in cols if c in id_fields},
-    )
-    outcome_cols = [c for c in ("outcome_ibd", "y_true", "outcome") if c in cols]
-    if len(outcome_cols) > 1:
-        raise ValueError("Multiple binary outcome column aliases appear in the same table (Rule 1)")
+def _canonical_columns(columns) -> list[str]:
     aliases = {
         "run_id": "split",
         "participant_id": "bootstrap_cluster",
@@ -223,9 +214,30 @@ def read_table(path: Path) -> pd.DataFrame:
         "replicate_id": "replicate",
         "multiplicity": "weight",
     }
-    if any(old in cols and new in cols for old, new in aliases.items()):
-        raise ValueError("Both a canonical and alternate field name appear in the same table (Rule 1)")
-    return df.rename(columns=aliases)
+    names = [str(c).strip() for c in columns]
+    if not all(names) or len(set(names)) != len(names):
+        raise ValueError("Empty or duplicate column name (Rule 1)")
+    canonical = [aliases.get(c, c) for c in names]
+    if len(set(canonical)) != len(names):
+        raise ValueError("Multiple aliases for one column (Rule 1)")
+    return canonical
+
+
+def read_table(path: Path) -> pd.DataFrame:
+    # Read the header as data before pandas can suffix duplicate names.
+    raw = pd.read_csv(path, header=None, nrows=1, dtype=str, keep_default_na=False)
+    cols = _canonical_columns(raw.iloc[0])
+    ids = {"direction", "target", "model", "sample_id", "bootstrap_cluster"}
+    return pd.read_csv(
+        path, header=0, names=cols, float_precision="round_trip", keep_default_na=False,
+        dtype={c: str for c in cols if c in ids},
+    )
+
+
+def participant_labels_sha256(pid_list: list[str], py: np.ndarray) -> str:
+    pairs = sorted((str(pid), int(y)) for pid, y in zip(pid_list, py, strict=True))
+    data = json.dumps(pairs, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 def _validate_order_table(
@@ -234,6 +246,7 @@ def _validate_order_table(
     declaration: dict,
 ) -> pd.DataFrame:
     """Validate specimen-order alignment and key integrity (Rule 5)."""
+    _canonical_columns(order.columns)
     okey = declaration["order_key"]
     if "target" not in order.columns or "sample_id" not in order.columns or okey not in order.columns:
         raise ValueError(f"Specimen-order table missing required columns ('target', 'sample_id', '{okey}') (Rule 5)")
@@ -300,8 +313,9 @@ def select_records_for_model(
     model_name: str,
 ) -> pd.DataFrame:
     """Validate and filter prediction records for a single model (Rules 1-5)."""
+    _canonical_columns(frame.columns)
     required = ["sample_id", "bootstrap_cluster", "split", "outcome_ibd", "probability"]
-    missing_cols = [c for c in required if c not in frame.columns]
+    missing_cols = [c for c in ["direction", "model", *required] if c not in frame.columns]
     if missing_cols:
         raise ValueError(f"Missing required prediction columns {missing_cols} (Rule 1)")
 
@@ -337,7 +351,7 @@ def select_records_for_model(
     sub["outcome_ibd"] = y_num.astype(np.int64)
 
     try:
-        sub["probability"] = pd.to_numeric(sub["probability"], errors="raise").astype(np.float64)
+        sub["probability"] = np.fromiter(map(float, sub["probability"]), dtype=np.float64, count=len(sub))
     except Exception as exc:
         raise ValueError(f"Non-numeric probability value for '{model_name}' (Rule 3)") from exc
 
@@ -389,8 +403,10 @@ def validate_weights_and_extract(
     declaration: dict,
     pid_list: list[str],
     py: np.ndarray,
+    weights_manifest: dict | None = None,
 ) -> tuple[np.ndarray, int, int]:
     """Enforce Rule 7 (weights matrix integrity, participant alignment, and valid two-class draws)."""
+    _canonical_columns(weights.columns)
     req_w = ["direction", "replicate", "bootstrap_cluster", "weight"]
     missing_w = [c for c in req_w if c not in weights.columns]
     if missing_w:
@@ -445,12 +461,41 @@ def validate_weights_and_extract(
             f"Bootstrap replicate multiplicity sum must equal U={len(pid_list)} participants for every draw (Rule 7)"
         )
 
-    # Rule 7: filter one-class draws under one_class == "reject_draw"
-    has_pos = pw_boot[:, py == 1].sum(axis=1) > 0
-    has_neg = pw_boot[:, py == 0].sum(axis=1) > 0
-    valid_mask = has_pos & has_neg
+    positive = pw_boot[:, py == 1].sum(axis=1)
+    n_pos = int(py.sum())
+    valid_mask = (positive > 0) & (positive < len(pid_list))
     valid_count = int(valid_mask.sum())
     rejected_count = int((~valid_mask).sum())
+    manifest = weights_manifest if weights_manifest is not None else weights.attrs.get("weights_manifest")
+    if manifest is not None:
+        scheme = manifest.get("resampling_scheme")
+        if scheme not in {"class_stratified_multinomial", "unstratified_multinomial"}:
+            raise ValueError("Missing or unknown resampling scheme (Rule 7)")
+        stratified = scheme == "class_stratified_multinomial"
+        expected = {
+            "direction": declaration["direction"],
+            "requested_draws": declaration["expected_draws"],
+            "accepted_valid_draws": valid_count,
+            "n_participants": len(pid_list),
+            "n_positive_participants": n_pos,
+            "n_negative_participants": len(pid_list) - n_pos,
+        }
+        if stratified or "participant_labels_sha256" in manifest:
+            expected["participant_labels_sha256"] = participant_labels_sha256(pid_list, py)
+        for key, value in expected.items():
+            if manifest.get(key) != value:
+                raise ValueError(f"Weights manifest disagrees with {key} (Rule 7)")
+        if stratified and not np.all(positive == n_pos):
+            raise ValueError("Class-stratified draws must preserve both class counts in every replicate (Rule 7)")
+    else:
+        stratified = valid_count >= 10 and np.all(positive[valid_mask] == n_pos)
+
+    if declaration["interval"] == "bca_95" and stratified:
+        warnings.warn(
+            "bca_95 uses unstratified leave-one-participant-out jackknife acceleration; "
+            "supplied cluster weights appear class-stratified. Consider percentile_95 for matched inference.",
+            UserWarning,
+        )
     if valid_count < declaration["min_valid_draws"]:
         raise ValueError(
             f"Only {valid_count} valid two-class draws retained ({rejected_count} rejected), "
@@ -473,6 +518,13 @@ def _verify_weights_manifest(weights_path: Path, manifest: dict) -> int:
     return int(manifest.get("n_rejected_one_class_draws", 0))
 
 
+def _midp_counts(boot: np.ndarray, point: float) -> tuple[int, int]:
+    """Allow roundoff in the statistic only, never in the prediction ranks."""
+    tol = BCA_ROUNDOFF * np.maximum(max(1.0, abs(point)), np.abs(boot))
+    delta = boot - point
+    return np.count_nonzero(delta < -tol), np.count_nonzero(np.abs(delta) <= tol)
+
+
 def summarize_interval(
     values: np.ndarray,
     method: str,
@@ -488,13 +540,14 @@ def summarize_interval(
         if not np.all(np.isfinite(j_arr)):
             raise ValueError("Non-finite leave-one-out jackknife value encountered under bca_95 (Rule 6)")
         n_boot = len(boot)
-        # Mid-p tie counting avoids bias under discrete bootstrap ties
-        prop_less = float((np.sum(boot < point) + 0.5 * np.sum(boot == point)) / n_boot)
+        less, tied = _midp_counts(boot, point)
+        prop_less = (less + 0.5 * tied) / n_boot
         prop_less = min(max(prop_less, 0.5 / n_boot), 1.0 - 0.5 / n_boot)
         z0 = float(norm.ppf(prop_less))
-        j_diff = np.mean(j_arr) - j_arr
-        denom = 6.0 * (float(np.sum(j_diff ** 2)) ** 1.5)
-        acc = float(np.sum(j_diff ** 3)) / denom if denom > 0.0 else 0.0
+        acc = 0.0
+        if np.ptp(j_arr) > BCA_ROUNDOFF * max(1.0, np.max(np.abs(j_arr))):
+            j_diff = np.mean(j_arr) - j_arr
+            acc = float(np.sum(j_diff ** 3) / (6 * np.sum(j_diff ** 2) ** 1.5))
 
         def adj_alpha(z_a: float) -> float:
             d = 1.0 - acc * (z0 + z_a)
@@ -519,14 +572,27 @@ def summarize_interval(
     return point, bmean, lo, hi, excl0
 
 
+def _task_fields(declaration: dict, py: np.ndarray) -> dict:
+    return {
+        "endpoint": declaration["endpoint"],
+        "positive_class": declaration["positive_class"],
+        "interval": declaration["interval"],
+        "calendar_window_days": declaration.get("calendar_window_days"),
+        "n_positive_participants": int(py.sum()),
+        "n_negative_participants": int(len(py) - py.sum()),
+    }
+
+
 def validate_inputs(
     declaration: dict,
     records: pd.DataFrame,
     weights: pd.DataFrame,
     order: pd.DataFrame | None = None,
     n_rejected_generation_draws: int | None = None,
+    *,
+    weights_manifest: dict | None = None,
 ) -> dict:
-    """Run all 7 pre-scoring pre-scoring rules without computing scores (--validate-only)."""
+    """Run all 7 pre-scoring rules without computing scores (--validate-only)."""
     validate_declaration(declaration)
     models = _declared_models(declaration)
     ref_samples = None
@@ -558,9 +624,10 @@ def validate_inputs(
             raise ValueError(
                 "bca_95 requires at least 2 positive and 2 negative eligible participants for finite jackknife (Rule 6)"
             )
-    _, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
+    _, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py, weights_manifest)
     out = {
         "status": "PASS",
+        **_task_fields(declaration, py),
         "schema_version": declaration["schema_version"],
         "direction": declaration["direction"],
         "models": models,
@@ -593,7 +660,8 @@ def _score_single_model_arrays(
     y = samples["outcome_ibd"].to_numpy(dtype=np.int64)
     py = people["outcome_ibd"].to_numpy(dtype=np.int64)
     sw_all = pw_all[:, spec_to_pidx]
-    fw_all = sw_all / n_j_per_spec[None, :]
+    equal_counts = np.all(n_j_per_spec == n_j_per_spec[0])
+    fw_all = sw_all if equal_counts else sw_all / n_j_per_spec[None, :]
 
     run_ids = sorted(declaration["expected_runs"])
     prob_mat = (
@@ -642,7 +710,7 @@ def _score_single_model_arrays(
         u = len(people)
         pw_jk = np.ones((u, u), dtype=np.float64) - np.eye(u, dtype=np.float64)
         sw_jk = pw_jk[:, spec_to_pidx]
-        fw_jk = sw_jk / n_j_per_spec[None, :]
+        fw_jk = sw_jk if equal_counts else sw_jk / n_j_per_spec[None, :]
         jk_by_obj = {}
         if "A" in requested_objects:
             jk_by_obj["A"] = mean_over_runs(lambda r: score_vectorized_draws(y, prob_mat[r], sw_jk), prob_mat)
@@ -681,6 +749,8 @@ def evaluate(
     weights: pd.DataFrame,
     order: pd.DataFrame | None = None,
     n_rejected_generation_draws: int | None = None,
+    *,
+    weights_manifest: dict | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Evaluate a single-model or multi-model declaration and return (scores_df, contrasts_df)."""
     scores_df, contrasts_df, _ = evaluate_full(
@@ -689,6 +759,7 @@ def evaluate(
         weights,
         order,
         n_rejected_generation_draws=n_rejected_generation_draws,
+        weights_manifest=weights_manifest,
     )
     return scores_df, contrasts_df
 
@@ -699,6 +770,8 @@ def evaluate_full(
     weights: pd.DataFrame,
     order: pd.DataFrame | None = None,
     n_rejected_generation_draws: int | None = None,
+    *,
+    weights_manifest: dict | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Evaluate declaration returning (scores_df, contrasts_df, rankings_df)."""
     validate_declaration(declaration)
@@ -730,19 +803,7 @@ def evaluate_full(
 
     pid_list = ref_people["bootstrap_cluster"].tolist()
     py = ref_people["outcome_ibd"].to_numpy(dtype=np.int64)
-    pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
-
-    if declaration["interval"] == "bca_95" and pw_all.shape[0] > 10:
-        boot_pos_counts = pw_all[1:] @ py.astype(np.float64)
-        obs_pos = float((py == 1).sum())
-        if np.all(np.abs(boot_pos_counts - obs_pos) < 1e-9):
-            warnings.warn(
-                "bca_95 uses unstratified leave-one-participant-out jackknife acceleration; "
-                "supplied cluster weights appear class-stratified (constant positive-class count across all replicates). "
-                "Consider percentile_95 for strictly matched class-stratified inference.",
-                UserWarning,
-                stacklevel=2,
-            )
+    pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py, weights_manifest)
 
     # Complete-target prevalences for specimen-weighted (A, B) vs participant-weighted (C, D, E, E_B) objects
     pi_specimen = float(ref_samples["outcome_ibd"].mean())
@@ -753,6 +814,7 @@ def evaluate_full(
     score_rows, contrast_rows = [], []
     all_draw_arrays: dict[str, dict[str, dict[str, np.ndarray]]] = {}
     all_jk_arrays: dict[str, dict[str, dict[str, np.ndarray]] | None] = {}
+    task = _task_fields(declaration, py)
 
     for m_name in models:
         scores_by_obj, jk_by_obj = _score_single_model_arrays(
@@ -762,6 +824,7 @@ def evaluate_full(
         all_jk_arrays[m_name] = jk_by_obj
 
         common = {
+            **task,
             "schema_version": declaration["schema_version"],
             "direction": declaration["direction"],
             "model": m_name,
@@ -880,6 +943,7 @@ def evaluate_full(
 
                 ranking_rows.append(
                     {
+                        **task,
                         "direction": declaration["direction"],
                         "eligibility": declaration["eligibility"],
                         "metric": r_metric,
@@ -923,6 +987,7 @@ def evaluate_full(
                     d_pt, _, d_lo, d_hi, d_excl0 = summarize_interval(did_vec, declaration["interval"], jk_did)
                     ranking_rows.append(
                         {
+                            **task,
                             "direction": declaration["direction"],
                             "eligibility": declaration["eligibility"],
                             "metric": r_metric,
@@ -959,6 +1024,10 @@ def _validate_cross_window_declarations(declaration: dict, baseline_declaration:
     for key in (
         "direction",
         "target",
+        "endpoint",
+        "positive_class",
+        "positive_label",
+        "label_policy",
         "upstream_run_semantics",
         "expected_draws",
         "min_valid_draws",
@@ -971,6 +1040,13 @@ def _validate_cross_window_declarations(declaration: dict, baseline_declaration:
     shared_metrics = [m for m in declaration["metrics"] if m in baseline_declaration["metrics"]]
     if not shared_metrics:
         raise ValueError("Cross-window declarations share no common declared metrics (Rule 6)")
+    shared_objects = {r["object"] for r in declaration["rules"]} & {
+        r["object"] for r in baseline_declaration["rules"]
+    }
+    if not any({mean, eqp} <= shared_objects for mean, eqp, _ in WINDOW_PATHS):
+        raise ValueError(
+            "Cross-window decomposition requires objects ('C', 'E') and/or ('D', 'E_B') in both declarations (Rule 6)"
+        )
     return shared_metrics
 
 
@@ -981,6 +1057,8 @@ def evaluate_window_contrasts(
     weights: pd.DataFrame,
     order: pd.DataFrame | None,
     n_rejected_generation_draws: int | None = None,
+    *,
+    weights_manifest: dict | None = None,
 ) -> pd.DataFrame:
     """Evaluate paired cross-window estimand decomposition on shared participant-cluster draws.
 
@@ -1031,7 +1109,7 @@ def evaluate_window_contrasts(
 
     pid_list = cur_people["bootstrap_cluster"].tolist()
     py = cur_people["outcome_ibd"].to_numpy(dtype=np.int64)
-    pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py)
+    pw_all, valid_count, rejected_count = validate_weights_and_extract(weights, declaration, pid_list, py, weights_manifest)
 
     cur_label = (
         f"{declaration['eligibility']}_{declaration['calendar_window_days']}d"
@@ -1054,6 +1132,8 @@ def evaluate_window_contrasts(
         )
 
         common = {
+            **_task_fields(declaration, py),
+            "baseline_calendar_window_days": baseline_declaration.get("calendar_window_days"),
             "schema_version": declaration["schema_version"],
             "direction": declaration["direction"],
             "model": m_name,
@@ -1072,7 +1152,7 @@ def evaluate_window_contrasts(
             ),
         }
 
-        for obj_mean, obj_eqp, path_name in [("C", "E", "run_averaged"), ("D", "E_B", "ensemble")]:
+        for obj_mean, obj_eqp, path_name in WINDOW_PATHS:
             if (
                 obj_mean in sc_cur
                 and obj_eqp in sc_cur
@@ -1124,10 +1204,6 @@ def evaluate_window_contrasts(
                             }
                         )
 
-    if not rows:
-        raise ValueError(
-            "Cross-window decomposition requires objects ('C', 'E') and/or ('D', 'E_B') in both declarations (Rule 6)"
-        )
     return pd.DataFrame(rows)
 
 
@@ -1171,23 +1247,23 @@ def main() -> None:
     weights_df = read_table(args.weights)
     order_df = read_table(args.order) if args.order is not None else None
 
-    gen_rejected = None
+    gen_rejected = manifest = None
     if args.weights_manifest is not None:
         manifest = json.loads(args.weights_manifest.read_text(encoding="utf-8"))
         gen_rejected = _verify_weights_manifest(args.weights, manifest)
 
+    design = dict(n_rejected_generation_draws=gen_rejected, weights_manifest=manifest)
     if args.validate_only:
-        summary = validate_inputs(decl, preds_df, weights_df, order_df, n_rejected_generation_draws=gen_rejected)
+        summary = validate_inputs(decl, preds_df, weights_df, order_df, **design)
         if base_decl is not None:
             if order_df is None:
                 raise ValueError("Cross-window contrast evaluation requires specimen-order table (--order) (Rule 5)")
             _validate_cross_window_declarations(decl, base_decl)
-            base_summary = validate_inputs(
-                base_decl, preds_df, weights_df, order_df, n_rejected_generation_draws=gen_rejected
-            )
+            base_summary = validate_inputs(base_decl, preds_df, weights_df, order_df, **design)
             if summary["n_participants"] != base_summary["n_participants"]:
                 raise ValueError("Cross-window contrast requires identical eligible target participant sets (Rule 7)")
             summary["baseline_eligibility"] = base_summary["eligibility"]
+            summary["baseline_calendar_window_days"] = base_summary["calendar_window_days"]
             summary["baseline_n_specimens"] = base_summary["n_specimens"]
         print(json.dumps(summary, indent=2))
         return
@@ -1195,12 +1271,22 @@ def main() -> None:
     if args.output is None:
         parser.error("--output is required unless --validate-only is specified")
 
+    # Finish the paired evaluation before writing any single-window results.
+    if base_decl is not None:
+        win_contrasts = evaluate_window_contrasts(
+            decl,
+            base_decl,
+            preds_df,
+            weights_df,
+            order_df,
+            **design,
+        )
     scores, contrasts, rankings = evaluate_full(
         decl,
         preds_df,
         weights_df,
         order_df,
-        n_rejected_generation_draws=gen_rejected,
+        **design,
     )
     out_con = args.contrasts_output or args.output.with_name(args.output.stem + "_contrasts.csv")
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -1210,14 +1296,6 @@ def main() -> None:
         out_rank = args.ranking_output or args.output.with_name(args.output.stem + "_rankings.csv")
         rankings.to_csv(out_rank, index=False)
     if base_decl is not None:
-        win_contrasts = evaluate_window_contrasts(
-            decl,
-            base_decl,
-            preds_df,
-            weights_df,
-            order_df,
-            n_rejected_generation_draws=gen_rejected,
-        )
         out_win = args.window_contrasts_output or args.output.with_name(args.output.stem + "_window_contrasts.csv")
         win_contrasts.to_csv(out_win, index=False)
 
