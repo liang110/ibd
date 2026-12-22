@@ -56,7 +56,7 @@ def bootstrap_weights(weights, direction, people, y):
 
 
 def metrics(y, predictions, weights):
-    """Evaluate first, then average metrics over the ten runs, preserving draw order."""
+    """Average metrics over the supplied runs or score a single ensemble, preserving draw order."""
     values = []
     for p in predictions:
         scores = score_vectorized_draws(y, p, weights, chunk_size=64)

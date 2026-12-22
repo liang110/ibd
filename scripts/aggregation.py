@@ -26,7 +26,7 @@ def require(ok, message):
 
 
 def transform(x, intercept, slope):
-    """Apply the logit transform at high precision to preserve ranks near one."""
+    """Compute logistic(intercept + slope * logit(p)) at high precision to preserve ranks near one."""
     require(slope in (0.5, 1, 2), "Slope outside the analysis grid")
     if (intercept, slope) == (0, 1):
         return x
@@ -98,7 +98,7 @@ def control_run(cases, controls, limit, scale=(0, 1)):
 
 
 def evaluate(runs, a, b):
-    """Return the observed C path, every paired draw, then each run on the full sample."""
+    """Score each paired weight row across runs, then append full-sample scores for each run."""
     den = a.sum(1) * b.sum(1)
     require((den > 0).all(), "One-class participant draw")
     out = {}
@@ -116,7 +116,7 @@ def difference(left, right):
 
 
 def one_panel(x, n, y, a, b):
-    grids, visits = {g: [] for g in GRID}, {v: [] for v in VISITS}
+    grids, visits = {g: [] for g in GRID}, {v: [] for v in VISITS if v != "all"}
     for run in x:
         blocks = np.split(run, n.cumsum()[:-1])
         cases = [v for v, outcome in zip(blocks, y) if outcome == 1]
@@ -124,11 +124,11 @@ def one_panel(x, n, y, a, b):
         cf = np.array([v[0] for v in cases])
         for g in GRID:
             grids[g].append(control_run(cf, controls, "all", g))
-        full = grids[0, 1][-1]
-        for k in VISITS:
-            visits[k].append(full if k == "all" else control_run(cf, controls, k))
+        for k in visits:
+            visits[k].append(control_run(cf, controls, k))
     xgrid = {g: evaluate(rows, a, b) for g, rows in grids.items()}
     yvisits = {v: evaluate(rows, a, b) for v, rows in visits.items()}
+    yvisits["all"] = {k: values.copy() for k, values in xgrid[0, 1].items()}
     yvisits["all_minus_two"] = difference(yvisits["all"], yvisits[2])
     for d in [*xgrid.values(), *yvisits.values()]:
         for k in ("mean", "median"):

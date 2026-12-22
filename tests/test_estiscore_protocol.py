@@ -340,7 +340,7 @@ def test_bca_nonpositive_denominator_falls_back_to_nominal_limits(monkeypatch, s
 
 
 def test_permutation_invariant_tie_aware_ranking_and_brier_minimization():
-    """Reversing JSON 'models' list produces bit-for-bit identical ranking statistics."""
+    """Reversing the model order preserves rankings within relative and absolute tolerances of 1e-14."""
     demo_dir = ROOT / "examples"
     decl_12 = json.loads((demo_dir / "declaration.json").read_text(encoding="utf-8"))
     decl_21 = copy.deepcopy(decl_12)
@@ -350,12 +350,11 @@ def test_permutation_invariant_tie_aware_ranking_and_brier_minimization():
     weights, _ = generate_shared_weights(preds, decl_12["direction"], decl_12["expected_draws"], seed=20261212)
     order = read_table(demo_dir / "order.csv")
 
-    _, _, rk_12 = evaluate_full(decl_12, preds, weights, order)
+    sc_12, _, rk_12 = evaluate_full(decl_12, preds, weights, order)
     _, _, rk_21 = evaluate_full(decl_21, preds, weights, order)
     pd.testing.assert_frame_equal(rk_12, rk_21, check_exact=False, rtol=1e-14, atol=1e-14)
 
-    # Verify Brier minimizes rather than maximizes (leader has strictly lower Brier)
-    sc_12, _, _ = evaluate_full(decl_12, preds, weights, order)
+    # Lower Brier scores rank first.
     brier_a = rk_12.query("metric == 'brier' and object_or_contrast == 'A'").iloc[0]
     m1_b = sc_12.query("model == 'Model_1' and object == 'A' and metric == 'brier'")["point"].iloc[0]
     m2_b = sc_12.query("model == 'Model_2' and object == 'A' and metric == 'brier'")["point"].iloc[0]
@@ -724,7 +723,7 @@ def test_dense_weights_grid_and_tie_tolerance_ranking_consistency():
     with pytest.raises(ValueError, match="Rule 7"):
         evaluate(decl, recs, w_missing, order)
 
-    # Boundary test: two models separated by 2e-13 across 1e-12 decimal rounding boundary (0.5000000000004 vs .0006)
+    # The two leading scores straddle a rounding boundary yet differ by only 2e-13.
     from estiscore import NEAR_ZERO_TOL, _canonical_leader_sets
 
     models = ["Alpha", "Beta", "Gamma"]
@@ -762,8 +761,6 @@ def test_bca_stratified_weights_emits_warning():
     """Evaluating bca_95 on class-stratified cluster weights must emit an explicit UserWarning."""
     import warnings
 
-    from generate_cluster_weights import generate_shared_weights
-
     decl, recs, _, order, _ = make_fixture()
     decl["interval"] = "bca_95"
     decl["expected_draws"] = 40
@@ -782,8 +779,6 @@ def test_bca_stratified_weights_emits_warning():
 
 def test_multimodel_rejects_specimen_participant_and_label_mismatch():
     """Multi-model evaluation must reject specimen-ID, participant-ownership, or label mismatches across models."""
-    from estiscore import validate_inputs
-
     decl, recs, weights, order, _ = make_fixture()
     decl_mm = copy.deepcopy(decl)
     decl_mm.pop("model")
@@ -863,8 +858,8 @@ def test_native_cross_window_contrasts_and_cli(tmp_path: Path):
     order_p = tmp_path / "order.csv"
     decl_all_p = tmp_path / "decl_all.json"
     decl_first_p = tmp_path / "decl_first.json"
-    out_scores_p = tmp_path / "scores.csv"
-    out_win_p = tmp_path / "win_contrasts.csv"
+    out_scores_p = tmp_path / "scores" / "scores.csv"
+    out_win_p = tmp_path / "windows" / "win_contrasts.csv"
     recs.to_csv(preds_p, index=False)
     weights.to_csv(weights_p, index=False)
     order.to_csv(order_p, index=False)
@@ -894,7 +889,7 @@ def test_native_cross_window_contrasts_and_cli(tmp_path: Path):
         capture_output=True,
         text=True,
     )
-    assert out_win_p.exists()
+    assert out_scores_p.exists() and out_win_p.exists()
     cli_win = pd.read_csv(out_win_p)
     pd.testing.assert_frame_equal(
         win_df[["path", "contrast", "metric", "point", "ci_low", "ci_high"]],
@@ -902,6 +897,37 @@ def test_native_cross_window_contrasts_and_cli(tmp_path: Path):
         check_exact=False,
         atol=1e-14,
     )
+
+
+def test_cli_output_paths(tmp_path, monkeypatch, capsys):
+    from estiscore import main
+    from generate_cluster_weights import main as generate
+
+    monkeypatch.chdir(tmp_path)
+    data = ROOT / "examples"
+    inputs = ["--predictions", str(data / "predictions.csv")]
+    make = ["generate-cluster-weights", *inputs, "--direction", BASE_DECL["direction"],
+            "--draws", "200", "--output", "draws/w.csv", "--manifest"]
+    score = ["estiscore", *inputs, "--declaration", str(data / "declaration.json"),
+             "--weights", "draws/w.csv", "--order", str(data / "order.csv"), "--output", "scores.csv"]
+    monkeypatch.setattr(sys, "argv", make + ["draws/w.csv"])
+    with pytest.raises(SystemExit, match="2"):
+        generate()
+    assert "must be distinct" in capsys.readouterr().err and not Path("draws").exists()
+    monkeypatch.setattr(sys, "argv", make + ["meta/manifest.json"])
+    generate()
+    assert Path("meta/manifest.json").is_file()
+    for args, error in [
+        (["--window-contrasts-output", "windows.csv"], "requires --baseline-declaration"),
+        (["--ranking-output", "scores_contrasts.csv"], "must be distinct"),
+    ]:
+        monkeypatch.setattr(sys, "argv", score + args)
+        with pytest.raises(SystemExit, match="2"):
+            main()
+        assert error in capsys.readouterr().err and not Path("scores.csv").exists()
+    monkeypatch.setattr(sys, "argv", score + ["--contrasts-output", "contrasts/c.csv", "--ranking-output", "ranks/r.csv"])
+    main()
+    assert all(Path(p).is_file() for p in ("scores.csv", "contrasts/c.csv", "ranks/r.csv"))
 
 
 def test_rule5_rejects_swapped_specimen_participant_assignment():

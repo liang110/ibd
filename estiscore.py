@@ -98,8 +98,7 @@ def score_vectorized_draws(
 ) -> dict[str, np.ndarray]:
     """Compute tie-grouped binary64 weighted AUROC, AP, AP-pi, (AP-pi)/(1-pi), AP_std(0.5), Brier, and BSS.
 
-    Processes bootstrap draws in L3-cache-friendly chunks to minimize peak memory while preserving
-    bit-for-bit IEEE-754 binary64 exactness.
+    Group ties by exact binary64 score equality and process draws in chunks to limit memory use.
     """
     y = np.asarray(y, dtype=np.int64)
     prob = np.asarray(prob, dtype=np.float64)
@@ -108,7 +107,6 @@ def score_vectorized_draws(
         W = W[None, :]
     n_draws = W.shape[0]
 
-    # Group by exact descending IEEE-754 binary64 value once
     order = np.argsort(-prob, kind="mergesort")
     p_sorted = prob[order]
     y_sorted = y[order]
@@ -1297,6 +1295,18 @@ def evaluate_window_contrasts(
     return pd.DataFrame(rows)
 
 
+def _prepare_outputs(parser: argparse.ArgumentParser, *paths: Path) -> None:
+    """Check destinations before writing any of the paired outputs."""
+    targets = [path.resolve() for path in paths]
+    for i, path in enumerate(targets):
+        if path.is_dir() or any(parent in targets for parent in path.parents):
+            parser.error(f"output path is a directory or needed as one: {path}")
+        if path in targets[:i] or (path.exists() and any(p.exists() and p.samefile(path) for p in targets[:i])):
+            parser.error(f"output paths must be distinct: {path}")
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--declaration", type=Path, required=True, help="EstiScore JSON declaration path.")
@@ -1314,7 +1324,8 @@ def main() -> None:
         default=None,
         help="Optional weights manifest JSON for SHA-256 verification and generation-stage rejected-draw tracking.",
     )
-    parser.add_argument("--order", type=Path, default=None, help="Specimen ordering CSV (required for restricted eligibility).")
+    parser.add_argument("--order", type=Path, default=None,
+                        help="Specimen ordering CSV (required for restricted eligibility or cross-window comparisons).")
     parser.add_argument("--validate-only", action="store_true", help="Run Rules 1-7 pre-scoring validation and exit.")
     parser.add_argument("--output", "--out", dest="output", type=Path, default=None, help="Output scores CSV path.")
     parser.add_argument("--contrasts-output", type=Path, default=None, help="Output contrasts CSV path.")
@@ -1326,6 +1337,8 @@ def main() -> None:
         help="Optional cross-window decomposition CSV path when --baseline-declaration is supplied.",
     )
     args = parser.parse_args()
+    if args.window_contrasts_output is not None and args.baseline_declaration is None:
+        parser.error("--window-contrasts-output requires --baseline-declaration")
 
     decl = json.loads(args.declaration.read_text(encoding="utf-8"), parse_float=Decimal)
     base_decl = (
@@ -1379,15 +1392,16 @@ def main() -> None:
         **design,
     )
     out_con = args.contrasts_output or args.output.with_name(args.output.stem + "_contrasts.csv")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    scores.to_csv(args.output, index=False)
-    contrasts.to_csv(out_con, index=False)
+    outputs = [(args.output, scores), (out_con, contrasts)]
     if not rankings.empty:
         out_rank = args.ranking_output or args.output.with_name(args.output.stem + "_rankings.csv")
-        rankings.to_csv(out_rank, index=False)
+        outputs.append((out_rank, rankings))
     if base_decl is not None:
         out_win = args.window_contrasts_output or args.output.with_name(args.output.stem + "_window_contrasts.csv")
-        win_contrasts.to_csv(out_win, index=False)
+        outputs.append((out_win, win_contrasts))
+    _prepare_outputs(parser, *(path for path, _ in outputs))
+    for path, table in outputs:
+        table.to_csv(path, index=False)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ import pandas as pd
 
 from estiscore import (
     _apply_eligibility, _calendar_limit, _canonical_columns, _check_prediction_target, _identifiers,
-    _integer_column, _multiplicities_sha256, metadata_json, participant_labels_sha256, read_table, sha256_file,
+    _integer_column, _multiplicities_sha256, _prepare_outputs, metadata_json, participant_labels_sha256,
+    read_table, sha256_file,
 )
 
 
@@ -218,11 +219,11 @@ def main() -> None:
         stratified=args.stratified,
         order_key=args.order_key,
     )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
+    man_path = args.manifest or args.output.with_name(args.output.stem + "_manifest.json")
+    _prepare_outputs(parser, args.output, man_path)
     weights_df.to_csv(args.output, index=False)
     manifest["output_file"] = str(args.output.name)
     manifest["sha256"] = sha256_file(args.output)
-    man_path = args.manifest or args.output.with_name(args.output.stem + "_manifest.json")
     text = metadata_json(manifest)
     man_path.write_text(text, encoding="utf-8")
     print(text)
